@@ -14,9 +14,18 @@ class MrmConan(ConanFile):
         "yaml-cpp/0.8.0",
     )
     generators = "CMakeDeps", "CMakeToolchain"
+    boost_unused = (
+        "charconv", "chrono", "cobalt", "container", "context", "contract",
+        "coroutine", "date_time", "exception", "fiber", "graph",
+        "graph_parallel", "iostreams", "json", "locale", "log", "math", "mpi",
+        "nowide", "process", "program_options", "python", "random", "regex",
+        "serialization", "stacktrace", "system", "test", "thread", "timer",
+        "type_erasure", "url", "wave",
+    )
 
     def configure(self):
         self.options["*"].shared = False
-        self.options["boost"].without_cobalt = True # recipe bug #29193 workaround
+        for lib in self.boost_unused:
+            setattr(self.options["boost"], f"without_{lib}", True)
         if self.settings.os == "Macos": # macos ssl workaround
             self.options["libgit2"].with_https = "security"

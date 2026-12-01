@@ -1,47 +1,35 @@
-FROM debian:bookworm AS build
+FROM alpine:3.22 AS build
 
-ENV CONAN_VERSION=2.26.2
-ENV MAKEFLAGS="-j$(nproc)"
+RUN apk add --no-cache bash build-base cmake file git linux-headers make \
+    ninja perl py3-pip python3 && \
+    python3 -m pip install --no-cache-dir --break-system-packages conan && \
+    conan profile detect && \
+    printf 'os:\n  Linux:\n    libc: [null, musl]\n' \
+    > "$(conan config home)/settings_user.yml" && \
+    printf 'os.libc=musl\n\n[platform_tool_requires]\ncmake/%s\n' \
+    "$(cmake --version | head -n 1 | cut -d ' ' -f 3)" \
+    >> "$(conan config home)/profiles/default"
 
-RUN apt-get update && \
-    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-    build-essential \
-    clang-16 \
-    clang-format-16 \
-    clang-tidy-16 \
-    cmake \
-    curl \
-    git \
-    ninja-build \
-    pkg-config \
-    python3 \
-    python3-pip \
-    unzip \
-    zip && \
-    update-alternatives --install /usr/bin/clang clang /usr/bin/clang-16 100 && \
-    update-alternatives --install /usr/bin/clang++ clang++ /usr/bin/clang++-16 100 && \
-    update-alternatives --install /usr/bin/clang-format clang-format /usr/bin/clang-format-16 100 && \
-    update-alternatives --install /usr/bin/clang-tidy clang-tidy /usr/bin/clang-tidy-16 100 && \
-    apt-get clean && \
-    rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
+ENV COMPILER=gcc
+WORKDIR /usr/src/mrm
 
-RUN python3 -m pip install --no-cache-dir --break-system-packages \
-    cmakelang \
-    conan==${CONAN_VERSION}
+COPY conanfile.py ./
+RUN conan install . --build=missing -s build_type=Release -of build/conan && \
+    conan cache clean
 
-COPY . /usr/src/mrm
+COPY . .
+RUN make test package && file build/mrm/mrm | grep -q 'statically linked'
 
-RUN cd /usr/src/mrm && \
-    make clean && \
-    make test lint && \
-    make install
+FROM scratch AS package
 
-RUN strip /usr/local/bin/mrm
+COPY --from=build /usr/src/mrm/build/*.tar.gz /usr/src/mrm/build/*.zip /
 
-FROM gcr.io/distroless/cc-debian12
+FROM scratch
 
-COPY --from=build /usr/local/bin/mrm /usr/local/bin/mrm
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/cert.pem
+COPY --from=build /usr/src/mrm/build/mrm/mrm /usr/local/bin/mrm
 
+ENV HOME=/tmp
 WORKDIR /repos
 
 ENTRYPOINT ["/usr/local/bin/mrm"]

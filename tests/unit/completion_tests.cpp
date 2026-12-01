@@ -191,7 +191,7 @@ TEST(CompletionSpecTests, ActualCliOrdersDepthAfterRootAndName) {
     const YAML::Node root = YAML::Load(output)["root"];
     ASSERT_TRUE(root);
 
-    for (const std::string &command_name :
+    for (const char *command_name :
          {"list", "status", "update", "remotesync", "exec"}) {
         const YAML::Node command = find_subcommand(root, command_name);
         ASSERT_TRUE(command) << command_name;
@@ -236,7 +236,7 @@ TEST(CompletionSpecTests, ActualCliExposesQuietForTrackedCommands) {
     const YAML::Node root = YAML::Load(output)["root"];
     ASSERT_TRUE(root);
 
-    for (const std::string &command_name :
+    for (const char *command_name :
          {"sync", "list", "status", "update", "remotesync", "exec"}) {
         const YAML::Node command = find_subcommand(root, command_name);
         ASSERT_TRUE(command) << command_name;

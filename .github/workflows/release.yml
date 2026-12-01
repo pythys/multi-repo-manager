@@ -42,28 +42,34 @@ jobs:
             exit 1
           fi
 
-      - name: Install Linux dependencies
+      - name: Set up Docker Buildx
         if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            clang \
-            cmake \
-            gcc \
-            make \
-            ninja-build
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build static Linux package
+        if: runner.os == 'Linux'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: package
+          outputs: type=local,dest=build
+          cache-from: type=gha,scope=musl-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=musl-${{ matrix.arch }}
 
       - name: Install macOS dependencies
         if: runner.os == 'macOS'
         run: brew install cmake ninja
 
       - name: Install Python tooling
+        if: runner.os == 'macOS'
         run: python3 -m pip install conan
 
       - name: Configure Conan
+        if: runner.os == 'macOS'
         run: conan profile detect --force
 
-      - name: Build release package
+      - name: Build macOS package
+        if: runner.os == 'macOS'
         run: |
           make clean
           make package

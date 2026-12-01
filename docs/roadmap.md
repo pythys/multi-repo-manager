@@ -20,7 +20,9 @@
 - Allow path substitution in yaml like ~/Desktop or $HOME/Desktop.
 - Report local vs remote differences in status command.
 - Auto scroll to active work in sync unless manually scrolled away
+- Support git tags and hashes.
 - Support git worktrees
 - Support git submodules
 - Add powershell completion
 - Add `--dry-run` flag to sync
+- replace cmake-format with gersemi

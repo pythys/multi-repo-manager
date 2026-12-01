@@ -1,9 +1,9 @@
 COMPILER ?= clang
-GENERATOR ?= "Ninja"
 BUILDTYPE ?= Release
 SCANFILTER ?= (src|tests)/.*\.cpp$$
 TESTTYPE ?=
 NPROC := $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
+CONTAINER ?= $(or $(notdir $(shell command -v docker || command -v podman)),docker)
 
 all: help
 
@@ -44,8 +44,9 @@ deps: ## Install dependencies with Conan
 .PHONY: build
 build: deps ## Compile and generate artifacts
 	$(call check_bin, cmake)
+	$(call check_bin, ninja)
 	@echo "Building project..."
-	@CXX=$(CXX) CC=$(CC) cmake -G "$(GENERATOR)" -B build -S . \
+	@CXX=$(CXX) CC=$(CC) cmake -G Ninja -B build -S . \
 		-DCMAKE_TOOLCHAIN_FILE=build/conan/conan_toolchain.cmake \
 		-DCMAKE_BUILD_TYPE=$(BUILDTYPE)
 	@cmake --build build -j $(NPROC)
@@ -62,7 +63,7 @@ lint: ## Lint and report issues
 	$(call check_bin, clang-format)
 	$(call check_bin, cmake-format)
 	@find src tests \( -name "*.cpp" -o -name "*.hpp" \) \
-		-exec clang-format -Werror -i --dry-run {} \;
+		-exec clang-format -Werror -i --dry-run {} +
 	@failed=0; \
 	for file in $$(find . \( -name "CMakeLists.txt" -o -name "*.cmake" \) \
 		-not -path "./build/*"); do \
@@ -114,10 +115,15 @@ package: build ## Package code to various formats
 	$(call check_bin, cpack)
 	@cd build && cpack
 
+.PHONY: static
+static: ## Build static linux packages into build/ (container)
+	$(call check_bin, $(CONTAINER))
+	@$(CONTAINER) build --target package --output type=local,dest=build .
+
 .PHONY: dockerize
 dockerize: ## Build docker image "mrm"
-	$(call check_bin, docker)
-	@docker build --platform=linux/amd64 --no-cache --tag mrm .
+	$(call check_bin, $(CONTAINER))
+	@$(CONTAINER) build --tag mrm .
 
 .PHONY: version
 version: ## Update version across files (VERSION=1.2.3)
@@ -142,8 +148,8 @@ help: ## Show this help
 	@echo "Options"
 	@echo "-------"
 	@echo "BUILDTYPE:       \"Debug\", \"Release\" - default: \"Release\""
+	@echo "CONTAINER:       \"docker\", \"podman\" - default: first found"
 	@echo "COMPILER:        \"clang\", \"gcc\" - default: \"clang\""
-	@echo "GENERATOR:       \"Ninja\", \"Unix Makefiles\" - default: \"Ninja\""
 	@echo "SCANFILTER:      <regex> - default: \"(src|tests)/.*\\.cpp\$$\""
 	@echo "TESTTYPE:        \"unit\", \"integration\" - default: all tests"
 	@echo "VERSION:         <version> - update VERSION file before propagating"

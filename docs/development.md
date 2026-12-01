@@ -15,7 +15,7 @@
 - [zensical](https://zensical.org/) documentation generator
 - [ninja](https://github.com/ninja-build/ninja) builder
 
-`Dockerfile` can be used a reference for steps to build the project
+`Dockerfile` can be used as a reference for steps to build the project
 
 ## installing tools
 
@@ -49,10 +49,20 @@ GitHub Pages on pushes to `master`.
 ## compile options
 
 ```sh
-make COMPILER=gcc GENERATOR=Ninja build
-make COMPILER=clang GENERATOR="Unix Makefiles" build
-# etc ...
+make COMPILER=gcc build
+make COMPILER=clang BUILDTYPE=Debug build
 ```
+
+## static linux build
+
+Linux release binaries are fully static, built against musl in the Alpine
+based `Dockerfile`. CMake links with `-static` when it detects a non-glibc C
+library; glibc builds keep dynamic libc.
+
+- release packages into `build/`: `make static`
+- docker image `mrm`: `make dockerize`
+
+Both use docker or podman (override with `CONTAINER=podman`).
 
 ## test options
 

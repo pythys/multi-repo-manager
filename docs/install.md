@@ -8,6 +8,11 @@ curl -fsSL https://github.com/pythys/multi-repo-manager/raw/master/scripts/insta
 
 The installer prints a copy-pastable command to add the install directory to your PATH.
 
+Linux binaries are fully static (musl), with no glibc or other runtime
+dependencies, and run on any distribution. On distributions that keep CA
+certificates outside `/etc/ssl` (e.g. RHEL, Rocky, CentOS), set
+`SSL_CERT_FILE=/etc/pki/tls/certs/ca-bundle.crt` for HTTPS remotes.
+
 ## source install
 
 Minimum requirements:
