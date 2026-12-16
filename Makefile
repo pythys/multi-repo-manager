@@ -62,6 +62,7 @@ test: build ## Run all tests
 lint: ## Lint and report issues
 	$(call check_bin, clang-format)
 	$(call check_bin, cmake-format)
+	$(call check_bin, rumdl)
 	@find src tests \( -name "*.cpp" -o -name "*.hpp" \) \
 		-exec clang-format -Werror -i --dry-run {} +
 	@failed=0; \
@@ -75,16 +76,19 @@ lint: ## Lint and report issues
 	if [ $$failed -ne 0 ]; then \
 		exit 1; \
 	fi
+	@rumdl check .
 
 .PHONY: lint-fix
 lint-fix: ## Lint and automatically fix issues
 	$(call check_bin, clang-format)
 	$(call check_bin, cmake-format)
+	$(call check_bin, rumdl)
 	@find src tests \( -name "*.cpp" -o -name "*.hpp" \) \
 		-exec clang-format -Werror -i {} \;
 	@find . \( -name "CMakeLists.txt" -o -name "*.cmake" \) \
 		-not -path "./build/*" \
 		-exec cmake-format -i {} +
+	@rumdl fmt .
 
 .PHONY: scan
 scan: ## Scan source code with clang-tidy

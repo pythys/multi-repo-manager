@@ -44,5 +44,6 @@ Taher Alkhateeb
 
 ## License
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
+This project is licensed under the MIT License - see the
+[LICENSE](https://github.com/pythys/multi-repo-manager/blob/master/LICENSE) file
 for details.

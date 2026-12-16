@@ -12,6 +12,7 @@
 - [gdb](git://sourceware.org/git/binutils-gdb.git) debugger (gcc)
 - [lldb](https://lldb.llvm.org) debugger (clang)
 - [make](https://www.gnu.org/software/make) orchestrator and builder
+- [rumdl](https://github.com/rvben/rumdl) markdown linter
 - [zensical](https://zensical.org/) documentation generator
 - [ninja](https://github.com/ninja-build/ninja) builder
 
@@ -26,6 +27,9 @@ installation:
 ```sh
 # conan
 mise use -g conan@latest
+
+# rumdl
+pipx install rumdl
 
 # zensical
 pipx install zensical
