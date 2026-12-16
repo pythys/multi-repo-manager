@@ -10,7 +10,8 @@ cd my-repos
 mrm init
 ```
 
-This creates a ready-to-use mrm workspace with a `r/` directory for repositories.
+This creates a ready-to-use mrm workspace with a `r/` directory for
+repositories.
 
 ## 2. clone repositories
 

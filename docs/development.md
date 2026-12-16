@@ -19,8 +19,9 @@
 
 ## installing tools
 
-Most tools are available through standard package managers (`apt`, `brew`, `dnf`,
-`pacman`). Some tools may not be packaged or require specific installation:
+Most tools are available through standard package managers (`apt`, `brew`,
+`dnf`, `pacman`). Some tools may not be packaged or require specific
+installation:
 
 ```sh
 # conan

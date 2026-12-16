@@ -5,7 +5,7 @@ entry in `mrm.yml` with a nested `name`, its remotes, and its tracked branches.
 
 ## example layout
 
-```
+```text
 work/
   app/
   app/plugins/auth/

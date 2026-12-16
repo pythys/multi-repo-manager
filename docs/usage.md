@@ -31,6 +31,7 @@ mrm sync --config myrepos.yml --root "client*"
 ```
 
 Behavior:
+
 - clone missing repos
 - reconcile remotes
 - reconcile branches
@@ -38,13 +39,15 @@ Behavior:
 - process nested dependencies
 
 Options:
+
 - `--config <file>` (`-c`): config file, see [source options](#source-options)
 - `--find <path>` (`-f`): discover repos, see [source options](#source-options)
 - `--root <pattern>` (`-r`): filter by tree root, see [filtering](#filtering)
 - `--name <pattern>` (`-n`): filter by repo name, see [filtering](#filtering)
 - `--jobs <n>` (`-j`): max concurrent operations, see
   [concurrency](#concurrency)
-- `--timeout <seconds>` (`-T`): network operation timeout in seconds (default: 300, 0 = disabled)
+- `--timeout <seconds>` (`-T`): network operation timeout in seconds (default:
+    300, 0 = disabled)
 - `--prune-remotes` (`-R`): remove remotes not declared in config
 - `--prune-branches` (`-B`): remove local tracked branches not declared in
   config
@@ -54,6 +57,7 @@ Options:
 - `--quiet` (`-q`): suppress mrm status output, see [quiet mode](#quiet-mode)
 
 Notes:
+
 - all prune options are opt-in
 - when pruning branches, the current branch is never deleted
 - when pruning repos, entire repository directories are deleted from disk
@@ -74,6 +78,7 @@ mrm list --find myrepos
 ```
 
 Output columns:
+
 - ROOT: tree root path
 - NAME: repository name
 - REMOTES: count of configured remotes
@@ -81,6 +86,7 @@ Output columns:
 - CURRENT: currently checked-out branch name
 
 Options:
+
 - `--config <file>` (`-c`): config file, see [source options](#source-options)
 - `--find <path>` (`-f`): discover repos, see [source options](#source-options)
 - `--root <pattern>` (`-r`): filter by tree root, see [filtering](#filtering)
@@ -106,6 +112,7 @@ mrm find client fork personal --save myrepos.yml
 ```
 
 Behavior:
+
 - scans specified paths for Git repositories (`.git` directories)
 - skips symbolic links to avoid discovering the same repository through aliases
 - a path that is itself a repository is included, recorded with `name: .`
@@ -114,20 +121,23 @@ Behavior:
 - records repository names, remotes, and local branches with upstream tracking
 
 Options:
-- `--save` (`-s`): save to file instead of stdout (default: `mrm.yml`)
-- `--mindepth <N>` (`-l`): minimum depth of repositories to record; `--mindepth 1`
-  excludes the search path itself while keeping nested repositories
-- `--maxdepth <N>` (`-L`): maximum depth of repositories to record; `--maxdepth 0`
-  keeps only the search path itself; default is unlimited
 
-Depth is repository hierarchy depth, not directory depth. If the searched path is
-a repository it has depth `0`; repositories nested anywhere beneath it have depth
-`1`; repositories nested beneath those have depth `2`; intermediate
+- `--save` (`-s`): save to file instead of stdout (default: `mrm.yml`)
+- `--mindepth <N>` (`-l`): minimum depth of repositories to record;
+    `--mindepth 1` excludes the search path itself while keeping nested
+    repositories
+- `--maxdepth <N>` (`-L`): maximum depth of repositories to record;
+    `--maxdepth 0` keeps only the search path itself; default is unlimited
+
+Depth is repository hierarchy depth, not directory depth. If the searched path
+is a repository it has depth `0`; repositories nested anywhere beneath it have
+depth `1`; repositories nested beneath those have depth `2`; intermediate
 non-repository directories do not count. If the searched path is not a
 repository, the outermost repositories below it have depth `1`. Both bounds are
 inclusive.
 
 Recommended workflow:
+
 - make changes in repositories first (remotes, branches, layout)
 - regenerate config with `mrm find -s`
 
@@ -145,17 +155,20 @@ mrm status --find ~/projects
 ```
 
 Behavior:
+
 - reports uncommitted changes in each repository
 - shows staged changes ready for commit
 - shows unstaged changes in working tree
 - highlights conflicted files
 
 Output includes:
+
 - staged: new, modified, deleted, renamed, type-changed
 - unstaged: new, modified, deleted, renamed, type-changed
 - conflicted
 
 Options:
+
 - `--config <file>` (`-c`): config file, see [source options](#source-options)
 - `--find <path>` (`-f`): discover repos, see [source options](#source-options)
 - `--root <pattern>` (`-r`): filter by tree root, see [filtering](#filtering)
@@ -183,10 +196,12 @@ mrm update --find ~/projects
 ```
 
 Behavior:
+
 - pulls latest changes from tracking branch
 - operates on current branch in each repository
 
 Options:
+
 - `--config <file>` (`-c`): config file, see [source options](#source-options)
 - `--find <path>` (`-f`): discover repos, see [source options](#source-options)
 - `--root <pattern>` (`-r`): filter by tree root, see [filtering](#filtering)
@@ -195,7 +210,8 @@ Options:
   [concurrency](#concurrency)
 - `--mindepth <N>` (`-l`): minimum repository depth, see [filtering](#filtering)
 - `--maxdepth <N>` (`-L`): maximum repository depth, see [filtering](#filtering)
-- `--timeout <seconds>` (`-T`): network operation timeout in seconds (default: 300, 0 = disabled)
+- `--timeout <seconds>` (`-T`): network operation timeout in seconds (default:
+    300, 0 = disabled)
 - `--quiet` (`-q`): suppress mrm status output, see [quiet mode](#quiet-mode)
 
 See [output modes](#output-modes) for terminal-specific formatting.
@@ -213,12 +229,14 @@ mrm remotesync --find ~/forks --source upstream --target origin --branch master
 ```
 
 Behavior:
+
 - syncs only explicitly selected `--branch` values
 - pulls the source remote branch into the local branch before pushing
 - if source branch is missing, tries local branch fallback; otherwise skips
 - pushes the local branch to the target remote (creates if missing)
 
 Options:
+
 - `--config <file>` (`-c`): config file, see [source options](#source-options)
 - `--find <path>` (`-f`): discover repos, see [source options](#source-options)
 - `--root <pattern>` (`-r`): filter by tree root, see [filtering](#filtering)
@@ -227,7 +245,8 @@ Options:
   [concurrency](#concurrency)
 - `--mindepth <N>` (`-l`): minimum repository depth, see [filtering](#filtering)
 - `--maxdepth <N>` (`-L`): maximum repository depth, see [filtering](#filtering)
-- `--timeout <seconds>` (`-T`): network operation timeout in seconds (default: 300, 0 = disabled)
+- `--timeout <seconds>` (`-T`): network operation timeout in seconds (default:
+    300, 0 = disabled)
 - `--source <remote>` (`-s`): source remote name (required)
 - `--target <remote>` (`-t`): target remote name (required)
 - `--branch <name>` (`-b`): branch to sync (repeatable, required)
@@ -258,16 +277,20 @@ mrm exec --config myrepos.yml --command "git fetch --all" --jobs 12
 ```
 
 Behavior:
+
 - runs command in each targeted repository path
 - substitutes placeholders with repository context before execution
 - displays command output to stdout/stderr
 
 Placeholders:
-- `{path}`: full absolute path to repository (e.g., `/home/user/projects/my-app`)
+
+- `{path}`: full absolute path to repository (e.g.,
+    `/home/user/projects/my-app`)
 - `{name}`: repository name only (e.g., `my-app`)
 - `{root}`: tree root path (e.g., `/home/user/projects`)
 
 Options:
+
 - `--config <file>` (`-c`): config file, see [source options](#source-options)
 - `--find <path>` (`-f`): discover repos, see [source options](#source-options)
 - `--root <pattern>` (`-r`): filter by tree root, see [filtering](#filtering)
@@ -292,6 +315,7 @@ mrm init
 ```
 
 Behavior:
+
 - creates `README.md` with workspace documentation
 - creates empty `mrm.yml` with usage instructions
 - creates repositories directory (default: `r/`)
@@ -300,14 +324,17 @@ Behavior:
 - requires empty directory (no existing `mrm.yml` or `.git`)
 
 Options:
+
 - `--repos-path <path>`: repositories directory name (default: `r`)
 
 Errors:
+
 - fails if `mrm.yml` already exists
 - fails if `.git` already exists
 - fails if git command is not available
 
 After initialization:
+
 1. Clone repositories into the repos directory
 2. Run `mrm find <repos-path> --save` to generate config
 3. Commit `mrm.yml` to track your workspace
@@ -328,6 +355,7 @@ mrm sync --config git@github.com:org/infra.git//mrm.yml
 ```
 
 Load repository configuration from YAML file:
+
 - default: `mrm.yml` in current directory
 - short form: `-c`
 - supports [filtering](#filtering) to target subset of repos
@@ -362,6 +390,7 @@ mrm sync --config git@gitlab.com:org/infra.git//mrm.yml?ref=stable
 ```
 
 Notes:
+
 - works for any command that accepts `--config`
 - the file path is relative to the repository root; `..` and absolute paths are
   rejected
@@ -375,6 +404,7 @@ mrm update --find ~/work ~/personal --jobs 8
 ```
 
 Discover repositories by scanning directories:
+
 - scans specified paths for Git repositories (`.git` directories)
 - a path that is itself a repository is included, recorded with `name: .`
 - creates in-memory structure equivalent to config file
@@ -415,6 +445,7 @@ mrm exec --config myrepos.yml --name "*react*" --name "*vue*" --command "fetch -
 ```
 
 Filter options:
+
 - `--root <pattern>` (`-r`): filter by tree root (top-level directories)
 - `--name <pattern>` (`-n`): filter by repository name
 - `--mindepth <N>` (`-l`): minimum repository depth
@@ -427,19 +458,22 @@ the tree has no root repository, its outermost repositories have depth `1`.
 Both bounds are inclusive.
 
 Pattern syntax:
+
 - `*`: matches any characters
 - `?`: matches single character
 - case-sensitive matching
 - both options are repeatable and combine with OR logic
 
 Filter behavior:
+
 - filters apply sequentially: `--root` first, then `--name`
 - empty trees are pruned after filtering
 - no match results in empty operation (not an error)
 
 ## concurrency
 
-Commands that perform operations on multiple repositories support the `--jobs` flag:
+Commands that perform operations on multiple repositories support the `--jobs`
+flag:
 
 ```sh
 mrm sync --jobs 12
@@ -450,10 +484,12 @@ mrm exec --config myrepos.yml --command "git fetch --all" --jobs 12
 ```
 
 Options:
+
 - `--jobs <n>` (`-j`): max concurrent repository operations
 - `--jobs 0` (default): uses built-in fallback value
 
 Notes:
+
 - larger values can speed up operations on multiple repositories
 - may increase load on disk/network resources
 - applies to: `sync`, `status`, `update`, `remotesync`, `exec`
@@ -463,18 +499,21 @@ Notes:
 Commands auto-select output mode based on terminal state:
 
 Interactive terminal (TTY):
+
 - `sync`, `update`, `remotesync`: live TUI with progress tracking (FTXUI)
 - `status`: colored phase and message output
 - `list`: colored table output
 - `exec`: colored command output
 
 Non-interactive (piped/redirected):
+
 - `sync`, `update`, `remotesync`: plain text summary report at completion
 - `status`: plain text phase and message output
 - `list`: plain text table output
 - `exec`: plain text command output
 
 TUI controls:
+
 - arrow keys: scroll up/down
 - mouse wheel: scroll up/down
 - after completion, final plain text report is printed
@@ -503,6 +542,7 @@ mrm exec --quiet --command "echo {path}"
 ## SSH authentication
 
 SSH auth fallback order:
+
 1. ssh-agent
 2. key files under `~/.ssh` (all private keys, tried in filename order)
 
@@ -517,11 +557,13 @@ ssh-add ~/.ssh/id_ed25519
 Shell completion is a one-time setup. Add to your shell config:
 
 zsh:
+
 ```sh
 echo 'source <(mrm completion zsh)' >> ~/.zshrc
 ```
 
 bash:
+
 ```sh
 echo 'source <(mrm completion bash)' >> ~/.bashrc
 ```

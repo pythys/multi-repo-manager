@@ -27,7 +27,7 @@ Example Command:
 mrm update --config myrepos.yml --jobs 15
 ```
 
-Documentation: https://pythys.github.io/multi-repo-manager/
+Documentation: <https://pythys.github.io/multi-repo-manager/>
 
 - 📦 [Installation](docs/install.md)
 - 🏁 [Quick Start](docs/guides/quickstart.md)
@@ -37,11 +37,12 @@ Documentation: https://pythys.github.io/multi-repo-manager/
 - 🧾 [YAML Schema](docs/yaml-schema.md)
 - 🗺️ [Roadmap](docs/roadmap.md)
 
-### Author
+## Author
 
 Taher Alkhateeb
-https://github.com/pythys
+<https://github.com/pythys>
 
 ## License
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
+for details.

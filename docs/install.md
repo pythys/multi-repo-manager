@@ -6,7 +6,8 @@
 curl -fsSL https://github.com/pythys/multi-repo-manager/raw/master/scripts/install.sh | sh -s -- --version 0.1.0
 ```
 
-The installer prints a copy-pastable command to add the install directory to your PATH.
+The installer prints a copy-pastable command to add the install directory to
+your PATH.
 
 Linux binaries are fully static (musl), with no glibc or other runtime
 dependencies, and run on any distribution. On distributions that keep CA
@@ -58,11 +59,13 @@ To rebuild the Docker image without cache:
 Identify your shell and configure:
 
 zsh:
+
 ```sh
 echo 'source <(mrm completion zsh)' >> ~/.zshrc
 ```
 
 bash:
+
 ```sh
 echo 'source <(mrm completion bash)' >> ~/.bashrc
 ```

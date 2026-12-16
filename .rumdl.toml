@@ -1,0 +1,10 @@
+[global]
+exclude = []
+
+[MD013]
+line-length = 80
+reflow = true
+code-blocks = false
+
+[MD076]
+allow-loose-continuation = true

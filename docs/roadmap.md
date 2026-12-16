@@ -5,8 +5,8 @@
 ## Backlog
 
 - Support per repo settings
-  - ssh key per repo
-  - shallow clone
+    - ssh key per repo
+    - shallow clone
 - Add ability to pass ssh keys to the cli.
 - Allow path substitution in yaml like ~/Desktop or $HOME/Desktop.
 - Report local vs remote differences in status command.
