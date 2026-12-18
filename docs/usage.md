@@ -10,8 +10,8 @@ mrm <command> --help
 ## command aliases
 
 All commands support 2-letter aliases for brevity: `sy` (sync), `ls` (list),
-`fn` (find), `st` (status), `up` (update), `rs` (remotesync), `ex` (exec),
-`in` (init), `co` (completion)
+`fn` (find), `di` (diff), `st` (status), `up` (update), `rs` (remotesync),
+`ex` (exec), `in` (init), `co` (completion)
 
 ```sh
 mrm sy             # same as: mrm sync
@@ -140,6 +140,78 @@ Recommended workflow:
 
 - make changes in repositories first (remotes, branches, layout)
 - regenerate config with `mrm find -s`
+
+## diff
+
+Show a git-style diff from the config file as written to the config that
+`mrm find --save` would write now. It is read-only.
+
+```sh
+mrm diff
+mrm diff --config myrepos.yml
+mrm diff --config myrepos.yml --maxdepth 1
+mrm diff | git apply
+```
+
+Behavior:
+
+- scans each tree root declared in the config, resolving relative roots from the
+  current directory
+- lines starting with `-` are in the config file only; lines starting with `+`
+  are on disk only
+- compares the exact text, so comments, custom ordering, and hand formatting
+    show as changes
+- keeps tree roots as written; a tree root missing from disk shows all its
+  repositories as removed
+- compares only what the config can record: repositories, remotes, and local
+  branches with upstream tracking
+- prints nothing when there are no differences
+
+The output is a unified diff that `git apply` accepts. Run both commands from
+the same directory. When the config file is outside the current directory, the
+headers hold only its file name, so apply the patch from the directory of the
+config file instead:
+
+```sh
+mrm diff --config ../mrm.yml | (cd .. && git apply)
+```
+
+Each hunk heading names the repository of the first changed line:
+
+```diff
+--- a/mrm.yml
++++ b/mrm.yml
+@@ -4,7 +4,7 @@ work/api
+       - name: api
+         remotes:
+           - name: origin
+-            url: https://example.com/api.git
++            url: https://example.com/new-api.git
+         branches:
+           - name: master
+             remote: origin
+```
+
+The heading is the tree root alone when the line is in a tree but in no
+repository, and is absent when the line is in no tree.
+
+Options:
+
+- `--config <file>` (`-c`): config file, see [source options](#source-options)
+- `--mindepth <N>` (`-l`): minimum depth of repositories to scan on disk
+- `--maxdepth <N>` (`-L`): maximum depth of repositories to scan on disk
+
+The depth options work as in [find](#find) and never filter the config side, so
+declared repositories outside the range show as removed.
+
+Exit codes:
+
+- `0` with or without differences
+- `1` with a message on stderr and no diff when the config is missing,
+    malformed, or has no `trees` sequence, or when a repository on disk cannot
+    be read
+
+See [output modes](#output-modes) for when the output is colored.
 
 ## status
 
@@ -344,7 +416,7 @@ See [quick start](guides/quickstart.md) for a complete workflow example.
 ## source options
 
 Commands that operate on repositories support two mutually exclusive source
-options:
+options. `sync` and `diff` support `--config` only:
 
 ### --config (default)
 
@@ -358,7 +430,7 @@ Load repository configuration from YAML file:
 
 - default: `mrm.yml` in current directory
 - short form: `-c`
-- supports [filtering](#filtering) to target subset of repos
+- supports [filtering](#filtering) to target subset of repos, except in `diff`
 - accepts a git repository reference, see [remote config](#remote-config)
 
 ### remote config
@@ -422,9 +494,9 @@ Discover repositories by scanning directories:
 - if the search path is not a repository, its outermost repositories are `1`
 - both bounds are inclusive
 - the same depth filters also apply to repositories loaded from a config file,
-  see [filtering](#filtering)
+  see [filtering](#filtering), except in `diff`, where they limit the disk scan
 - supports [filtering](#filtering) to target subset of repos
-- `sync` command does not support it as it requires a yaml file
+- `sync` and `diff` do not support it as they require a yaml file
 
 ## filtering
 
@@ -450,6 +522,9 @@ Filter options:
 - `--name <pattern>` (`-n`): filter by repository name
 - `--mindepth <N>` (`-l`): minimum repository depth
 - `--maxdepth <N>` (`-L`): maximum repository depth
+
+`sync` supports `--root` only. `find` and `diff` support the depth options only,
+and apply them to the disk scan.
 
 Depth counts enclosing repositories, not directories. For repositories loaded
 from a config file, enclosing repositories are determined by repository name
@@ -503,6 +578,7 @@ Interactive terminal (TTY):
 - `sync`, `update`, `remotesync`: live TUI with progress tracking (FTXUI)
 - `status`: colored phase and message output
 - `list`: colored table output
+- `diff`: colored unified diff
 - `exec`: colored command output
 
 Non-interactive (piped/redirected):
@@ -510,7 +586,11 @@ Non-interactive (piped/redirected):
 - `sync`, `update`, `remotesync`: plain text summary report at completion
 - `status`: plain text phase and message output
 - `list`: plain text table output
+- `diff`: plain unified diff
 - `exec`: plain text command output
+
+`diff` looks only at stdout to detect a terminal, and prints plain output when
+`NO_COLOR` is non-empty or `TERM` is `dumb`.
 
 TUI controls:
 

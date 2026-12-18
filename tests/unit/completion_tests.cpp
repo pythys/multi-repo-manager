@@ -1,5 +1,5 @@
-#include "cli.hpp"
 #include "command/completion.hpp"
+#include "test_utils.hpp"
 #include <gtest/gtest.h>
 #include <string>
 #include <vector>
@@ -176,16 +176,8 @@ TEST(CompletionSpecTests, ExtractsNestedSubcommands) {
 }
 
 TEST(CompletionSpecTests, ActualCliOrdersDepthAfterRootAndName) {
-    std::vector<std::string> args{"mrm", "completion", "spec"};
-    std::vector<char *> argv;
-    argv.reserve(args.size());
-    for (auto &arg : args) {
-        argv.push_back(arg.data());
-    }
-
-    testing::internal::CaptureStdout();
-    const int result = parse_cli(static_cast<int>(argv.size()), argv.data());
-    const std::string output = testing::internal::GetCapturedStdout();
+    const auto [result, output] =
+        test_utils::run_cli({"mrm", "completion", "spec"});
 
     ASSERT_EQ(0, result);
     const YAML::Node root = YAML::Load(output)["root"];
@@ -221,16 +213,8 @@ TEST(CompletionSpecTests, ActualCliOrdersDepthAfterRootAndName) {
 }
 
 TEST(CompletionSpecTests, ActualCliExposesQuietForTrackedCommands) {
-    std::vector<std::string> args{"mrm", "completion", "spec"};
-    std::vector<char *> argv;
-    argv.reserve(args.size());
-    for (auto &arg : args) {
-        argv.push_back(arg.data());
-    }
-
-    testing::internal::CaptureStdout();
-    const int result = parse_cli(static_cast<int>(argv.size()), argv.data());
-    const std::string output = testing::internal::GetCapturedStdout();
+    const auto [result, output] =
+        test_utils::run_cli({"mrm", "completion", "spec"});
 
     ASSERT_EQ(0, result);
     const YAML::Node root = YAML::Load(output)["root"];
@@ -245,6 +229,24 @@ TEST(CompletionSpecTests, ActualCliExposesQuietForTrackedCommands) {
         ASSERT_TRUE(quiet) << command_name;
         EXPECT_FALSE(quiet["takes_value"].as<bool>()) << command_name;
         EXPECT_TRUE(find_option_with_flag(command, "-q")) << command_name;
+    }
+}
+
+TEST(CompletionSpecTests, ActualCliOffersDiffWithItsOptions) {
+    const auto [result, output] =
+        test_utils::run_cli({"mrm", "completion", "spec"});
+
+    ASSERT_EQ(0, result);
+    const YAML::Node root = YAML::Load(output)["root"];
+    const YAML::Node diff = find_subcommand(root, "diff");
+    ASSERT_TRUE(diff.IsMap());
+    for (const char *flag :
+         {"--config", "-c", "--mindepth", "-l", "--maxdepth", "-L"}) {
+        EXPECT_GE(option_index(diff, flag), 0) << flag;
+    }
+    for (const char *flag :
+         {"--find", "--root", "--name", "--color", "--quiet", "--jobs"}) {
+        EXPECT_EQ(-1, option_index(diff, flag)) << flag;
     }
 }
 

@@ -12,6 +12,16 @@ void write_config(
 
 std::string make_config(const std::vector<Tree> &trees);
 
+struct ConfigDocument {
+    std::string path;
+    std::string text;
+    std::vector<Tree> trees;
+};
+
+std::string make_config_file(const std::vector<Tree> &trees);
+
+ConfigDocument load_config_strict(const std::string &config_file);
+
 std::vector<Tree> get_config(const std::string &config_file);
 
 std::vector<Tree> get_dependencies(const std::string &config_file);

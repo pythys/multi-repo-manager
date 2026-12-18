@@ -63,6 +63,12 @@ struct ListOptions {
     bool quiet = false;
 };
 
+struct DiffOptions {
+    std::string config_file;
+    int min_depth = 0;
+    int max_depth = UNLIMITED_DEPTH;
+};
+
 struct InitOptions {
     std::string repos_path;
 };

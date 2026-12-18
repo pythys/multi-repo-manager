@@ -1,5 +1,6 @@
 #include "cli.hpp"
 #include "command/completion.hpp"
+#include "command/diff.hpp"
 #include "command/exec.hpp"
 #include "command/find.hpp"
 #include "command/init.hpp"
@@ -106,6 +107,15 @@ int parse_cli(int argc, char **argv) {
     int find_min_depth = 0;
     int find_max_depth = UNLIMITED_DEPTH;
     add_depth_options(find, find_min_depth, find_max_depth);
+
+    CLI::App *diff =
+        app.add_subcommand("diff", "Show changes between config and disk");
+    diff->alias("di");
+    diff->add_option("--config,-c", config_file, "config file")
+        ->type_name("file");
+    int diff_min_depth = 0;
+    int diff_max_depth = UNLIMITED_DEPTH;
+    add_depth_options(diff, diff_min_depth, diff_max_depth);
 
     CLI::App *status = app.add_subcommand("status", "Show repository status");
     status->alias("st");
@@ -300,6 +310,7 @@ Available placeholders:
     const bool depth_valid =
         depth_range_valid(list_min_depth, list_max_depth) &&
         depth_range_valid(find_min_depth, find_max_depth) &&
+        depth_range_valid(diff_min_depth, diff_max_depth) &&
         depth_range_valid(status_min_depth, status_max_depth) &&
         depth_range_valid(update_min_depth, update_max_depth) &&
         depth_range_valid(remotesync_min_depth, remotesync_max_depth) &&
@@ -358,6 +369,15 @@ Available placeholders:
             save_path = "mrm.yml";
         }
         return run_find(find_paths, save_path, find_min_depth, find_max_depth);
+    }
+
+    if (*diff) {
+        return run_diff(
+            DiffOptions{
+                .config_file = config_file,
+                .min_depth = diff_min_depth,
+                .max_depth = diff_max_depth,
+            });
     }
 
     if (*status) {

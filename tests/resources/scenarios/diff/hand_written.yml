@@ -1,0 +1,19 @@
+# managed by hand
+trees:
+  - repos:
+      # the api
+      - name: api
+        remotes: [{ name: origin, url: "https://example.com/api.git" }]
+        branches:
+          - name: master
+            remote: origin
+            is_current: true
+      -
+        name: app
+        remotes:
+          - name: origin
+            url: https://example.com/app.git
+        branches:
+          - { name: master, remote: origin, is_current: true }
+    root: work
+# the end

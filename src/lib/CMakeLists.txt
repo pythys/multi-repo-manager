@@ -10,6 +10,7 @@ target_sources(
     mrm_core
     PRIVATE cli.cpp
             command/completion.cpp
+            command/diff.cpp
             command/exec.cpp
             command/find.cpp
             command/init.cpp
@@ -25,6 +26,7 @@ target_sources(
             core/tree.cpp
             persistence/config.cpp
             persistence/discovery.cpp
+            presentation/config_diff.cpp
             presentation/output_view.cpp
             presentation/tracked_operation.cpp
             util/common.cpp

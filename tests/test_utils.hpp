@@ -1,10 +1,13 @@
 #ifndef TESTS_TEST_UTILS_HPP_
 #define TESTS_TEST_UTILS_HPP_
 
+#include "cli.hpp"
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <gtest/gtest.h>
 #include <string>
+#include <vector>
 
 namespace test_utils {
 
@@ -86,6 +89,30 @@ inline void write_file(const fs::path &path, const std::string &content) {
         throw std::runtime_error("Failed to write file: " + path.string());
     }
     file << content;
+}
+
+inline std::string
+read_scenario(const std::string &group, const std::string &name) {
+    return read_file(fs::path(TEST_RESOURCES_DIR) / "scenarios" / group / name);
+}
+
+struct CliResult {
+    int exit_code;
+    std::string output;
+};
+
+inline CliResult run_cli(std::vector<std::string> args) {
+    std::vector<char *> argv;
+    argv.reserve(args.size());
+    for (auto &arg : args) {
+        argv.push_back(arg.data());
+    }
+    testing::internal::CaptureStdout();
+    const int exit_code = parse_cli(static_cast<int>(argv.size()), argv.data());
+    return CliResult{
+        .exit_code = exit_code,
+        .output = testing::internal::GetCapturedStdout(),
+    };
 }
 
 inline bool contains(const std::string &haystack, const std::string &needle) {

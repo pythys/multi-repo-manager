@@ -1,0 +1,11 @@
+trees:
+  - root: work
+    repos:
+      - label: api
+        remotes:
+          - name: origin
+            url: https://example.com/api.git
+        branches:
+          - name: master
+            remote: origin
+            is_current: true

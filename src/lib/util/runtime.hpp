@@ -13,4 +13,11 @@ std::optional<std::filesystem::path> get_home_directory();
 
 OutputMode detect_output_mode();
 
+bool color_allowed(
+    bool is_terminal,
+    const std::optional<std::string> &no_color,
+    const std::optional<std::string> &term);
+
+bool stdout_supports_color();
+
 #endif // SRC_LIB_UTIL_RUNTIME_HPP_

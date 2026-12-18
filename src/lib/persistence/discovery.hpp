@@ -13,4 +13,10 @@ std::vector<Repo> find_repos(
     int min_depth = 0,
     int max_depth = UNLIMITED_DEPTH);
 
+std::vector<Repo> find_repos_strict(
+    const std::string &path,
+    const std::vector<Repo> &declared,
+    int min_depth,
+    int max_depth);
+
 #endif // SRC_LIB_PERSISTENCE_DISCOVERY_HPP_

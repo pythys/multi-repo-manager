@@ -1,0 +1,20 @@
+--- a/mrm.yml
++++ b/mrm.yml
+@@ -4,7 +4,7 @@ work/api
+       - name: api
+         remotes:
+           - name: origin
+-            url: https://example.com/api.git
++            url: https://example.com/new-api.git
+         branches:
+           - name: master
+             remote: origin
+@@ -30,7 +30,7 @@ tools/cli
+       - name: cli
+         remotes:
+           - name: origin
+-            url: https://example.com/cli.git
++            url: https://example.com/new-cli.git
+         branches:
+           - name: master
+             remote: origin

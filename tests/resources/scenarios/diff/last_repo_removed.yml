@@ -1,0 +1,29 @@
+trees:
+  - root: work
+    repos:
+      - name: api
+        remotes:
+          - name: origin
+            url: https://example.com/api.git
+        branches:
+          - name: master
+            remote: origin
+            is_current: true
+      - name: app
+        remotes:
+          - name: origin
+            url: https://example.com/app.git
+        branches:
+          - name: master
+            remote: origin
+            is_current: true
+  - root: tools
+    repos:
+      - name: cli
+        remotes:
+          - name: origin
+            url: https://example.com/cli.git
+        branches:
+          - name: master
+            remote: origin
+            is_current: true

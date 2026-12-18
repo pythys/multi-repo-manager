@@ -54,6 +54,9 @@ using GitSignature = GitResource<git_signature, git_signature_free>;
 using GitStatusList = GitResource<git_status_list, git_status_list_free>;
 using GitBranchIterator =
     GitResource<git_branch_iterator, git_branch_iterator_free>;
+using GitConfig = GitResource<git_config, git_config_free>;
+using GitConfigIterator =
+    GitResource<git_config_iterator, git_config_iterator_free>;
 using GitTree = GitResource<git_tree, git_tree_free>;
 using GitIndex = GitResource<git_index, git_index_free>;
 using GitDiff = GitResource<git_diff, git_diff_free>;
@@ -1083,6 +1086,47 @@ class GitManager {
             return lhs.remote < rhs.remote;
         });
         return branches;
+    }
+
+    static void check_tracked_branches(const std::string &path) {
+        GitRepository repo;
+        check_error(
+            git_repository_open(repo.get_address(), path.c_str()),
+            "Failed to open repository in " + path);
+        GitConfig config;
+        check_error(
+            git_repository_config_snapshot(config.get_address(), repo.get()),
+            "Failed to read config in " + path);
+        GitConfigIterator entries;
+        check_error(
+            git_config_iterator_glob_new(
+                entries.get_address(),
+                config.get(),
+                "^branch\\..*\\.remote$"),
+            "Failed to list tracked branches in " + path);
+
+        while (true) {
+            git_config_entry *entry = nullptr;
+            const int next = git_config_next(&entry, entries.get());
+            if (next == GIT_ITEROVER) {
+                break;
+            }
+            check_error(next, "Failed to list tracked branches in " + path);
+
+            const std::string key = entry->name;
+            const std::size_t begin = key.find('.') + 1;
+            const std::string branch =
+                key.substr(begin, key.rfind('.') - begin);
+            const std::string ref = "refs/heads/" + branch;
+            GitReference reference;
+            const int code = git_reference_lookup(
+                reference.get_address(),
+                repo.get(),
+                ref.c_str());
+            if (code != GIT_ENOTFOUND && code != GIT_EINVALIDSPEC) {
+                check_error(code, "Failed to read " + ref);
+            }
+        }
     }
 
     static bool

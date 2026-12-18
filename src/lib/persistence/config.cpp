@@ -105,6 +105,24 @@ std::vector<Tree> parse_config_text(const std::string &yaml) {
     return trees;
 }
 
+std::vector<Tree> parse_config_strict(const std::string &yaml) {
+    const YAML::Node config = YAML::Load(yaml);
+    const YAML::Node nodes = config["trees"];
+    if (!nodes.IsDefined() || !nodes.IsSequence()) {
+        throw std::runtime_error("'trees' sequence is missing");
+    }
+    std::vector<Tree> trees;
+    for (const auto &node : nodes) {
+        const YAML::Node repos = node["repos"];
+        if (repos.IsDefined() && !repos.IsNull() && !repos.IsSequence()) {
+            throw std::runtime_error("'repos' is not a sequence");
+        }
+        trees.push_back(to_tree(node));
+    }
+    validate_unique_repos(trees);
+    return trees;
+}
+
 struct RemoteConfigSpec {
     std::string repo_url;
     std::string path;
@@ -206,6 +224,30 @@ std::string fetch_remote_config(const RemoteConfigSpec &spec) {
     if (!file.is_open()) {
         throw std::runtime_error(
             "Config file '" + spec.path + "' not found in " + spec.repo_url);
+    }
+    return std::string(
+        std::istreambuf_iterator<char>(file),
+        std::istreambuf_iterator<char>());
+}
+
+std::string read_config_text(
+    const std::string &config_file,
+    const std::optional<RemoteConfigSpec> &remote) {
+    if (remote) {
+        return fetch_remote_config(*remote);
+    }
+
+    std::error_code ec;
+    if (!std::filesystem::exists(config_file, ec)) {
+        throw std::runtime_error(
+            "Config file not found: " + config_file +
+            "\nUse --config <file>, --find <paths>, or run `mrm find "
+            "--save` to create one.");
+    }
+
+    std::ifstream file(config_file);
+    if (!file.is_open()) {
+        throw std::runtime_error("Failed to open config file: " + config_file);
     }
     return std::string(
         std::istreambuf_iterator<char>(file),
@@ -399,6 +441,14 @@ std::string make_config(const std::vector<Tree> &trees) {
     return out.c_str();
 }
 
+std::string make_config_file(const std::vector<Tree> &trees) {
+    std::string config = make_config(trees);
+    if (!config.ends_with('\n')) {
+        config += '\n';
+    }
+    return config;
+}
+
 void write_config(
     const std::vector<Tree> &trees,
     const std::string &config_file) {
@@ -416,27 +466,24 @@ void write_config(
 }
 
 std::vector<Tree> get_config(const std::string &config_file) {
-    if (const auto spec = parse_remote_config(config_file)) {
-        return parse_config_text(fetch_remote_config(*spec));
-    }
+    return parse_config_text(
+        read_config_text(config_file, parse_remote_config(config_file)));
+}
 
-    std::error_code ec;
-    if (!std::filesystem::exists(config_file, ec)) {
+ConfigDocument load_config_strict(const std::string &config_file) {
+    const auto remote = parse_remote_config(config_file);
+    std::string text = read_config_text(config_file, remote);
+    try {
+        std::vector<Tree> trees = parse_config_strict(text);
+        return ConfigDocument{
+            .path = remote ? remote->path : config_file,
+            .text = std::move(text),
+            .trees = std::move(trees),
+        };
+    } catch (const std::exception &e) {
         throw std::runtime_error(
-            "Config file not found: " + config_file +
-            "\nUse --config <file>, --find <paths>, or run `mrm find "
-            "--save` to create one.");
+            "Invalid config file " + config_file + ": " + e.what());
     }
-
-    std::ifstream file(config_file);
-    if (!file.is_open()) {
-        throw std::runtime_error("Failed to open config file: " + config_file);
-    }
-    std::string text;
-    text.assign(
-        std::istreambuf_iterator<char>(file),
-        std::istreambuf_iterator<char>());
-    return parse_config_text(text);
 }
 
 std::vector<Tree> get_dependencies(const std::string &config_file) {

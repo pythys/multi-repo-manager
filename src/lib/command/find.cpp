@@ -27,17 +27,13 @@ int run_find(
             });
     }
 
-    std::string config_output = make_config(trees);
     if (!save_path.empty()) {
         std::ofstream file(save_path);
-        if (config_output.empty() || config_output.back() != '\n') {
-            config_output += '\n';
-        }
-        file << config_output;
+        file << make_config_file(trees);
         file.close();
         std::cout << "Config saved to " << save_path << "\n";
     } else {
-        std::cout << config_output << "\n";
+        std::cout << make_config(trees) << "\n";
     }
     return 0;
 }

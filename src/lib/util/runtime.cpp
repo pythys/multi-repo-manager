@@ -61,3 +61,18 @@ OutputMode detect_output_mode() {
         stream_is_terminal(stderr) && term_supports_tui();
     return cached ? OutputMode::TUI : OutputMode::TEXT;
 }
+
+bool color_allowed(
+    bool is_terminal,
+    const std::optional<std::string> &no_color,
+    const std::optional<std::string> &term) {
+    const bool opted_out = no_color && !no_color->empty();
+    return is_terminal && !opted_out && term != "dumb";
+}
+
+bool stdout_supports_color() {
+    return color_allowed(
+        ISATTY(FILENO(stdout)) != 0,
+        get_env("NO_COLOR"),
+        get_env("TERM"));
+}
