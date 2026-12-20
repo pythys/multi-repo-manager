@@ -212,7 +212,7 @@ TEST(CompletionSpecTests, ActualCliOrdersDepthAfterRootAndName) {
         option_index(find_command, "--maxdepth"));
 }
 
-TEST(CompletionSpecTests, ActualCliExposesQuietForTrackedCommands) {
+TEST(CompletionSpecTests, ActualCliExposesQuietAndDryRun) {
     const auto [result, output] =
         test_utils::run_cli({"mrm", "completion", "spec"});
 
@@ -229,6 +229,10 @@ TEST(CompletionSpecTests, ActualCliExposesQuietForTrackedCommands) {
         ASSERT_TRUE(quiet) << command_name;
         EXPECT_FALSE(quiet["takes_value"].as<bool>()) << command_name;
         EXPECT_TRUE(find_option_with_flag(command, "-q")) << command_name;
+    }
+    for (const char *command_name : {"sync", "remotesync"}) {
+        const YAML::Node command = find_subcommand(root, command_name);
+        EXPECT_GE(option_index(command, "--dry-run"), 0) << command_name;
     }
 }
 

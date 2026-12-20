@@ -64,6 +64,8 @@ int parse_cli(int argc, char **argv) {
     sync->add_flag("--prune-repos,-P", prune_repos, "prune repositories");
     bool prune_all = false;
     sync->add_flag("--prune,-p", prune_all, "prune all");
+    bool sync_dry_run = false;
+    sync->add_flag("--dry-run,-d", sync_dry_run, "perform a dry run");
     std::vector<std::string> sync_root_patterns;
     sync->add_option("--root,-r", sync_root_patterns, "root tree pattern")
         ->type_name("pattern");
@@ -340,6 +342,7 @@ Available placeholders:
             .prune_remotes = should_prune_remotes,
             .prune_branches = should_prune_branches,
             .prune_repos = should_prune_repos,
+            .dry_run = sync_dry_run,
             .jobs = sync_jobs,
             .timeout_seconds = sync_timeout_seconds,
             .quiet = sync_quiet,

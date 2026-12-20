@@ -84,11 +84,30 @@ repositories, regardless of how many folders separate them.
 The same depth filters apply to repositories loaded from `mrm.yml`. Enclosing
 repositories are inferred from repository name prefixes within each tree.
 
+## sync order
+
+`mrm sync` finishes a parent before it starts the parent's children, so a child
+is never cloned into a directory its parent still has to create. Parents are
+found by path, so this also holds when parent and child are in different trees.
+When a parent fails, its children are still synced. The exception is a child
+that is not on disk while its parent is not either: it is not cloned and is
+reported as ``Skipped: parent `<name>` could not be cloned``; fix the parent and
+sync again.
+
+## pruning
+
+`mrm sync --prune-repos` deletes repositories that are not in the config. An
+undeclared repository that contains a declared one, such as `app` when only
+`app/plugins/auth` is declared, is kept with a warning. So is one that contains
+the config file or the history of a declared repository. Other undeclared
+repositories inside it are still deleted.
+
 ## operating safely
 
 - Use `mrm status` to verify each nested repo is clean.
 - Use `--root` patterns to isolate a subtree when needed.
-- Avoid aggressive pruning unless your config is fully accurate.
+- Avoid aggressive pruning unless your config is fully accurate. Run
+  `mrm sync --prune --dry-run` first to see what would be deleted.
 
 Example: target just the plugins subtree
 

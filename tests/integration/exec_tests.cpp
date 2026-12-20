@@ -9,7 +9,7 @@ namespace {
 std::vector<Tree> sample_config() {
     return {
         Tree{
-            .root = "/workspace-a",
+            .root = "/tree-a",
             .repos =
                 {
                     Repo{
@@ -27,9 +27,10 @@ std::vector<Tree> sample_config() {
                         .messages = {},
                     },
                 },
+            .path = "/tree-a",
         },
         Tree{
-            .root = "/workspace-b",
+            .root = "/tree-b",
             .repos =
                 {
                     Repo{
@@ -40,6 +41,7 @@ std::vector<Tree> sample_config() {
                         .messages = {},
                     },
                 },
+            .path = "/tree-b",
         },
     };
 }
@@ -50,9 +52,9 @@ TEST(ExecTests, PlanIncludesMatchingReposWithResolvedPaths) {
 
     ASSERT_TRUE(plan.error.empty());
     ASSERT_EQ(3, plan.items.size());
-    EXPECT_EQ("/workspace-a/repo1", plan.items[0].repo_path);
-    EXPECT_EQ("/workspace-a/repo2", plan.items[1].repo_path);
-    EXPECT_EQ("/workspace-b/repo3", plan.items[2].repo_path);
+    EXPECT_EQ("/tree-a/repo1", plan.items[0].repo_path);
+    EXPECT_EQ("/tree-a/repo2", plan.items[1].repo_path);
+    EXPECT_EQ("/tree-b/repo3", plan.items[2].repo_path);
 }
 
 TEST(ExecTests, CommandPreservesStructure) {
@@ -84,7 +86,7 @@ TEST(ExecTests, CommandPreservesSingleQuotedArguments) {
     ASSERT_TRUE(plan.error.empty());
     ASSERT_FALSE(plan.items.empty());
     EXPECT_EQ(
-        std::string("find /workspace-a/repo1 -name '*.cpp'"),
+        std::string("find /tree-a/repo1 -name '*.cpp'"),
         plan.items[0].command);
 }
 
@@ -112,9 +114,9 @@ TEST(ExecTests, PlaceholderPathSubstitution) {
 
     ASSERT_TRUE(plan.error.empty());
     ASSERT_EQ(3, plan.items.size());
-    EXPECT_EQ(std::string("echo /workspace-a/repo1"), plan.items[0].command);
-    EXPECT_EQ(std::string("echo /workspace-a/repo2"), plan.items[1].command);
-    EXPECT_EQ(std::string("echo /workspace-b/repo3"), plan.items[2].command);
+    EXPECT_EQ(std::string("echo /tree-a/repo1"), plan.items[0].command);
+    EXPECT_EQ(std::string("echo /tree-a/repo2"), plan.items[1].command);
+    EXPECT_EQ(std::string("echo /tree-b/repo3"), plan.items[2].command);
 }
 
 TEST(ExecTests, PlaceholderNameSubstitution) {
@@ -132,9 +134,9 @@ TEST(ExecTests, PlaceholderRootSubstitution) {
 
     ASSERT_TRUE(plan.error.empty());
     ASSERT_EQ(3, plan.items.size());
-    EXPECT_EQ(std::string("echo /workspace-a"), plan.items[0].command);
-    EXPECT_EQ(std::string("echo /workspace-a"), plan.items[1].command);
-    EXPECT_EQ(std::string("echo /workspace-b"), plan.items[2].command);
+    EXPECT_EQ(std::string("echo /tree-a"), plan.items[0].command);
+    EXPECT_EQ(std::string("echo /tree-a"), plan.items[1].command);
+    EXPECT_EQ(std::string("echo /tree-b"), plan.items[2].command);
 }
 
 TEST(ExecTests, MultiplePlaceholdersInSameCommand) {
@@ -144,7 +146,7 @@ TEST(ExecTests, MultiplePlaceholdersInSameCommand) {
     ASSERT_TRUE(plan.error.empty());
     ASSERT_EQ(3, plan.items.size());
     EXPECT_EQ(
-        std::string("echo repo1 at /workspace-a/repo1"),
+        std::string("echo repo1 at /tree-a/repo1"),
         plan.items[0].command);
 }
 
@@ -155,7 +157,7 @@ TEST(ExecTests, PlaceholderInMiddleOfArgument) {
     ASSERT_TRUE(plan.error.empty());
     ASSERT_EQ(3, plan.items.size());
     EXPECT_EQ(
-        std::string("tar -czf /backup/repo1.tar.gz /workspace-a/repo1"),
+        std::string("tar -czf /backup/repo1.tar.gz /tree-a/repo1"),
         plan.items[0].command);
 }
 
@@ -175,8 +177,8 @@ TEST(ExecTests, QuietModePrintsOnlyCommandOutput) {
     const ExecutionOptions options{
         .selector =
             {
-                .config_file = std::string(TEST_RESOURCES_DIR) +
-                               "/scenarios/exec/quiet.yml",
+                .config_file =
+                    test_utils::install_scenario("exec", "quiet.yml"),
                 .find_paths = {},
                 .root_patterns = {},
                 .name_patterns = {},
@@ -200,4 +202,45 @@ TEST(ExecTests, QuietModePrintsOnlyCommandOutput) {
     EXPECT_EQ(std::string::npos, output.find("mrm report"));
     EXPECT_EQ(std::string::npos, output.find("SUCCEEDED"));
     EXPECT_EQ(std::string::npos, output.find("Executing command"));
+}
+
+TEST(ExecTests, RepoInsideAnotherTreeRootIsReportedUnderItsOwnRoot) {
+    const test_utils::ScopedTempCwd scratch("mrm-exec-overlapping");
+    std::filesystem::create_directories("wc/inner/r");
+
+    const auto [exit_code, output] = test_utils::run_cli({
+        "mrm",
+        "exec",
+        "--config",
+        test_utils::install_scenario("exec", "empty_outer_tree.yml"),
+        "--command",
+        "echo {name}",
+    });
+
+    EXPECT_EQ(0, exit_code);
+    EXPECT_TRUE(
+        test_utils::contains(
+            output,
+            "\nwc\n\nwc/inner\n[SUCCEEDED] wc/inner/r\n"))
+        << output;
+}
+
+TEST(ExecTests, CommandNeverRunsForARepoMissingFromDisk) {
+    const test_utils::ScopedTempCwd scratch("mrm-exec-missing-repo");
+
+    const auto [exit_code, output] = test_utils::run_cli({
+        "mrm",
+        "exec",
+        "--config",
+        test_utils::install_scenario("exec", "quiet.yml"),
+        "--command",
+        "git init ran",
+    });
+
+    EXPECT_EQ(1, exit_code);
+    EXPECT_TRUE(
+        test_utils::contains(output, "[FAILED] test_exec_quiet/repo1\n"));
+    EXPECT_TRUE(
+        test_utils::contains(output, "Repository directory not found: "));
+    EXPECT_FALSE(std::filesystem::exists("ran"));
 }

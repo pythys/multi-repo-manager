@@ -1,9 +1,57 @@
 #include "core/tracker.hpp"
 #include "presentation/output_view.hpp"
+#include <chrono>
+#include <cstdlib>
+#include <future>
 #include <gtest/gtest.h>
+#include <iostream>
+#include <sstream>
+#include <streambuf>
 #include <string>
+#include <thread>
 
 namespace {
+constexpr std::chrono::seconds kHangTimeout{20};
+constexpr std::chrono::milliseconds kTerminalDelay{50};
+
+class SlowTerminalBuffer final : public std::stringbuf {
+  protected:
+    int sync() override {
+        std::this_thread::sleep_for(kTerminalDelay);
+        return std::stringbuf::sync();
+    }
+};
+
+class CoutRedirect {
+  public:
+    explicit CoutRedirect(std::streambuf &buffer)
+        : saved_(std::cout.rdbuf(&buffer)) {}
+
+    ~CoutRedirect() {
+        std::cout.rdbuf(saved_);
+    }
+
+    CoutRedirect(const CoutRedirect &) = delete;
+    CoutRedirect &operator=(const CoutRedirect &) = delete;
+
+  private:
+    std::streambuf *saved_;
+};
+
+void stop_or_abort_on_hang(OutputView &view) {
+    std::promise<void> stopped;
+    auto finished = stopped.get_future();
+    std::thread stopper([&] {
+        view.stop();
+        stopped.set_value();
+    });
+    if (finished.wait_for(kHangTimeout) == std::future_status::timeout) {
+        std::cerr << "view did not stop\n";
+        std::_Exit(EXIT_FAILURE);
+    }
+    stopper.join();
+}
+
 std::vector<Tree> make_test_trees() {
     return {
         Tree{
@@ -232,4 +280,20 @@ TEST(OutputViewTests, QuietSummaryOmitsTitleAndKeepsTotals) {
     EXPECT_EQ(std::string::npos, output.find("mrm list"));
     EXPECT_NE(std::string::npos, output.find("/test/root"));
     EXPECT_NE(std::string::npos, output.find("TOTAL"));
+}
+
+TEST(OutputViewTests, TuiViewStopsWhenWorkFinishesBeforeLoopStarts) {
+    Tracker tracker;
+    tracker.populate(make_test_trees());
+
+    SlowTerminalBuffer terminal;
+    {
+        const CoutRedirect redirect(terminal);
+        auto view =
+            create_output_view(OutputMode::TUI, DisplayFormat::TABLE, tracker);
+        view->start();
+        stop_or_abort_on_hang(*view);
+    }
+
+    EXPECT_NE(std::string::npos, terminal.str().find("test-repo"));
 }

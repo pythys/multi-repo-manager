@@ -1,7 +1,6 @@
 #ifndef SRC_LIB_UTIL_COMMON_HPP_
 #define SRC_LIB_UTIL_COMMON_HPP_
 
-#include <boost/asio/thread_pool.hpp>
 #include <filesystem>
 #include <sstream>
 #include <string>
@@ -28,7 +27,5 @@ std::string
 construct_repo_path(const std::string &root, const std::string &name);
 
 void write_file(const std::string &path, const std::string &content);
-
-boost::asio::thread_pool create_thread_pool(int jobs);
 
 #endif // SRC_LIB_UTIL_COMMON_HPP_

@@ -508,12 +508,16 @@ TEST(ConfigTests, GetConfigMissingLocalFileThrows) {
         std::runtime_error);
 }
 
-TEST(ConfigTests, GetConfigMissingTreesNodeIsEmpty) {
-    EXPECT_TRUE(get_config(config_scenario("missing_trees.yml")).empty());
+TEST(ConfigTests, GetConfigRejectsMissingTrees) {
+    EXPECT_THROW(
+        get_config(config_scenario("missing_trees.yml")),
+        std::runtime_error);
 }
 
-TEST(ConfigTests, GetConfigMalformedYamlIsGraceful) {
-    EXPECT_TRUE(get_config(config_scenario("malformed_trees.yml")).empty());
+TEST(ConfigTests, GetConfigRejectsMalformedYaml) {
+    EXPECT_THROW(
+        get_config(config_scenario("malformed_trees.yml")),
+        std::runtime_error);
 }
 
 TEST(ConfigTests, GetConfigRejectsPathTraversal) {

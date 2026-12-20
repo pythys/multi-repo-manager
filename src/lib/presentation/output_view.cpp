@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cstdlib>
 #include <ftxui/component/component.hpp>
+#include <ftxui/component/loop.hpp>
 #include <ftxui/component/screen_interactive.hpp>
 #include <ftxui/dom/elements.hpp>
 #include <ftxui/screen/screen.hpp>
@@ -601,13 +602,12 @@ class TuiView final : public OutputView {
             event_thread_.join();
         }
 
-        std::function<void()> exit_handler;
         {
             std::scoped_lock<std::mutex> lock(screen_mutex_);
-            exit_handler = exit_loop_;
-        }
-        if (exit_handler) {
-            exit_handler();
+            stop_requested_ = true;
+            if (exit_loop_) {
+                exit_loop_();
+            }
         }
 
         if (ui_thread_.joinable()) {
@@ -695,28 +695,32 @@ class TuiView final : public OutputView {
                 std::scoped_lock<std::mutex> lock(data_mutex_);
                 trees_ = tracker_.snapshot();
             }
-            std::function<void()> refresh_handler;
-            {
-                std::scoped_lock<std::mutex> lock(screen_mutex_);
-                refresh_handler = post_refresh_;
-            }
-            if (refresh_handler) {
-                refresh_handler();
+            std::scoped_lock<std::mutex> lock(screen_mutex_);
+            if (post_refresh_) {
+                post_refresh_();
             }
         }
+    }
+
+    void attach_screen(ftxui::ScreenInteractive &screen) {
+        std::scoped_lock<std::mutex> lock(screen_mutex_);
+        exit_loop_ = screen.ExitLoopClosure();
+        post_refresh_ = [&screen] { screen.PostEvent(ftxui::Event::Custom); };
+        if (stop_requested_) {
+            exit_loop_();
+        }
+    }
+
+    void detach_screen() {
+        std::scoped_lock<std::mutex> lock(screen_mutex_);
+        post_refresh_ = {};
+        exit_loop_ = {};
     }
 
     void run_ui_loop() {
         auto screen = ftxui::ScreenInteractive::Fullscreen();
         screen.ForceHandleCtrlC(false);
         bool interrupted = false;
-        {
-            std::scoped_lock<std::mutex> lock(screen_mutex_);
-            exit_loop_ = screen.ExitLoopClosure();
-            post_refresh_ = [&screen] {
-                screen.PostEvent(ftxui::Event::Custom);
-            };
-        }
 
         auto renderer = ftxui::Renderer([this] { return render_ui(); });
         auto component = ftxui::CatchEvent(renderer, [&](ftxui::Event event) {
@@ -728,18 +732,17 @@ class TuiView final : public OutputView {
             return handle_input_event(std::move(event));
         });
 
-        screen.Loop(component);
+        {
+            ftxui::Loop loop(&screen, component);
+            attach_screen(screen);
+            loop.Run();
+            detach_screen();
+        }
         reset_terminal_state();
         render_tui_output(tracker_, format_);
 
         if (interrupted) {
             std::_Exit(kInterruptedExitCode);
-        }
-
-        {
-            std::scoped_lock<std::mutex> lock(screen_mutex_);
-            post_refresh_ = {};
-            exit_loop_ = {};
         }
     }
 
@@ -753,6 +756,7 @@ class TuiView final : public OutputView {
     std::mutex screen_mutex_;
     std::function<void()> post_refresh_;
     std::function<void()> exit_loop_;
+    bool stop_requested_ = false;
     std::size_t selected_line_ = 0;
     std::size_t line_count_ = 0;
 };

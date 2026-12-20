@@ -1,0 +1,13 @@
+trees:
+  - root: work
+    repos: []
+  - root: work/nested
+    repos:
+      - name: declared
+        remotes: []
+        branches: []
+  - root: alias
+    repos:
+      - name: aliased
+        remotes: []
+        branches: []

@@ -1,5 +1,4 @@
 #include "util/common.hpp"
-#include "util/constants.hpp"
 #include <fstream>
 #include <stdexcept>
 
@@ -26,14 +25,8 @@ void write_file(const std::string &path, const std::string &content) {
     if (!file.is_open()) {
         throw std::runtime_error("Failed to open file for writing: " + path);
     }
-    file << content;
+    file << content << std::flush;
     if (file.fail()) {
         throw std::runtime_error("Failed to write to file: " + path);
     }
-}
-
-boost::asio::thread_pool create_thread_pool(int jobs) {
-    const auto effective_size =
-        static_cast<std::size_t>(jobs > 0 ? jobs : SYNC_POOL_SIZE);
-    return boost::asio::thread_pool(effective_size);
 }

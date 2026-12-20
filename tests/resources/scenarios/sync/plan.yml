@@ -1,0 +1,24 @@
+trees:
+  - root: work
+    repos:
+      - name: app
+        remotes:
+          - name: origin
+            url: new-url
+          - name: upstream
+            url: upstream-url
+        branches:
+          - name: master
+            remote: origin
+            is_current: true
+          - name: dev
+            remote: upstream
+            is_current: false
+          - name: topic
+            remote: origin
+            is_current: false
+      - name: app/lib
+        remotes:
+          - name: origin
+            url: lib-url
+        branches: []

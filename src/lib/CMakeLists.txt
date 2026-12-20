@@ -16,8 +16,10 @@ target_sources(
             command/init.cpp
             command/list.cpp
             command/remotesync.cpp
+            command/repo_run.cpp
             command/status.cpp
             command/sync.cpp
+            command/sync_plan.cpp
             command/update.cpp
             completion/completion_bash.cpp
             completion/completion_spec.cpp
@@ -30,7 +32,8 @@ target_sources(
             presentation/output_view.cpp
             presentation/tracked_operation.cpp
             util/common.cpp
-            util/runtime.cpp)
+            util/runtime.cpp
+            vcs/git_manager.cpp)
 
 target_include_directories(mrm_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(mrm_core PRIVATE Boost::headers Boost::filesystem)

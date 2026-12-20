@@ -7,6 +7,8 @@
 #include <vector>
 
 struct ExecPlanItem {
+    std::string root;
+    std::string repo_name;
     std::string repo_path;
     std::string command;
 };

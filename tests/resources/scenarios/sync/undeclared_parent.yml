@@ -1,0 +1,9 @@
+trees:
+  - root: work
+    repos:
+      - name: app/auth
+        remotes: []
+        branches: []
+      - name: plugins/api
+        remotes: []
+        branches: []

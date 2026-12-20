@@ -22,7 +22,7 @@ int run_diff(const DiffOptions &options) {
     std::vector<Tree> trees = config.trees;
     for (auto &tree : trees) {
         tree.repos = find_repos_strict(
-            normalize_path(tree.root),
+            tree.path,
             tree.repos,
             options.min_depth,
             options.max_depth);

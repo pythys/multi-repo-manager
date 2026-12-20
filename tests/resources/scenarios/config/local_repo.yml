@@ -1,0 +1,8 @@
+trees:
+  - root: ./repos
+    repos:
+      - name: app
+        remotes:
+          - name: origin
+            url: origin
+        branches: []

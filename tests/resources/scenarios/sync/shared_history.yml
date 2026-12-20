@@ -1,0 +1,15 @@
+trees:
+  - root: work
+    repos:
+      - name: linked
+        remotes: []
+        branches: []
+      - name: redirected
+        remotes: []
+        branches: []
+      - name: symlinked
+        remotes: []
+        branches: []
+      - name: borrower
+        remotes: []
+        branches: []

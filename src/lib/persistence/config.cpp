@@ -68,8 +68,13 @@ Repo to_repo(const YAML::Node &node) {
 
 Tree to_tree(const YAML::Node &node) {
     std::vector<Repo> repos;
-    std::ranges::transform(node["repos"], std::back_inserter(repos), to_repo);
-    return {.root = node["root"].as<std::string>(), .repos = repos};
+    const YAML::Node repos_node = node["repos"];
+    std::ranges::transform(repos_node, std::back_inserter(repos), to_repo);
+    return {
+        .root = node["root"].as<std::string>(),
+        .repos = repos,
+        .has_repos = repos_node.IsDefined() && repos_node.IsSequence(),
+    };
 }
 
 void validate_unique_repos(const std::vector<Tree> &trees) {
@@ -84,25 +89,6 @@ void validate_unique_repos(const std::vector<Tree> &trees) {
             }
         }
     }
-}
-
-std::vector<Tree> parse_config_text(const std::string &yaml) {
-    std::vector<Tree> trees;
-    try {
-        YAML::Node config = YAML::Load(yaml);
-        if (config["trees"]) {
-            std::ranges::transform(
-                config["trees"],
-                std::back_inserter(trees),
-                to_tree);
-        } else {
-            std::cerr << "Error: 'trees' node is missing.\n";
-        }
-    } catch (YAML::Exception &e) {
-        std::cerr << "Error loading YAML file: " << e.what() << '\n';
-    }
-    validate_unique_repos(trees);
-    return trees;
 }
 
 std::vector<Tree> parse_config_strict(const std::string &yaml) {
@@ -364,6 +350,14 @@ std::vector<Tree> filter_trees_by_depth(
     return filtered;
 }
 
+fs::path config_directory(const std::string &config_file) {
+    return fs::weakly_canonical(fs::absolute(config_file).parent_path());
+}
+
+std::string resolve_root(const fs::path &directory, const std::string &root) {
+    return normalize_path((directory / root).string());
+}
+
 bool root_matches_pattern(const std::string &root, const std::string &pattern) {
     std::size_t root_index = 0;
     std::size_t pattern_index = 0;
@@ -449,6 +443,18 @@ std::string make_config_file(const std::vector<Tree> &trees) {
     return config;
 }
 
+std::string
+root_relative_to(const std::string &config_file, const std::string &root) {
+    const fs::path given(root);
+    if (given.is_absolute()) {
+        return given.generic_string();
+    }
+    const fs::path path = resolve_root(fs::current_path(), root);
+    const fs::path relative =
+        path.lexically_relative(config_directory(config_file));
+    return (relative.empty() ? path : relative).generic_string();
+}
+
 void write_config(
     const std::vector<Tree> &trees,
     const std::string &config_file) {
@@ -466,8 +472,7 @@ void write_config(
 }
 
 std::vector<Tree> get_config(const std::string &config_file) {
-    return parse_config_text(
-        read_config_text(config_file, parse_remote_config(config_file)));
+    return load_config_strict(config_file).trees;
 }
 
 ConfigDocument load_config_strict(const std::string &config_file) {
@@ -475,6 +480,11 @@ ConfigDocument load_config_strict(const std::string &config_file) {
     std::string text = read_config_text(config_file, remote);
     try {
         std::vector<Tree> trees = parse_config_strict(text);
+        const fs::path directory =
+            remote ? fs::current_path() : config_directory(config_file);
+        for (auto &tree : trees) {
+            tree.path = resolve_root(directory, tree.root);
+        }
         return ConfigDocument{
             .path = remote ? remote->path : config_file,
             .text = std::move(text),
@@ -573,10 +583,15 @@ std::vector<Tree> load_trees(
 
         for (const auto &path : find_paths) {
             std::string normalized = normalize_path(path);
+            if (std::ranges::find(trees, normalized, &Tree::root) !=
+                trees.end()) {
+                continue;
+            }
             trees.push_back(
                 Tree{
                     .root = normalized,
                     .repos = find_repos(normalized, min_depth, max_depth),
+                    .path = resolve_root(fs::current_path(), normalized),
                 });
         }
     } else {

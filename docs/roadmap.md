@@ -15,7 +15,9 @@
 - Support git worktrees
 - Support git submodules
 - Add powershell completion
-- Add `--dry-run` flag to sync
 - Replace cmake-format with gersemi
 - Add --version
 - Automatic CA certificate discovery (SSL_CERT_FILE)
+- Pass repository selection as one value
+- Share one depth rule between `find` and config loading
+- Build each report once for both the terminal and plain text

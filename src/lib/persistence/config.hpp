@@ -18,6 +18,9 @@ struct ConfigDocument {
     std::vector<Tree> trees;
 };
 
+std::string
+root_relative_to(const std::string &config_file, const std::string &root);
+
 std::string make_config_file(const std::vector<Tree> &trees);
 
 ConfigDocument load_config_strict(const std::string &config_file);

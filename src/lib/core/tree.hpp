@@ -36,6 +36,8 @@ struct Repo {
 struct Tree {
     std::string root;
     std::vector<Repo> repos;
+    std::string path = {}; // NOLINT(readability-redundant-member-init)
+    bool has_repos = true;
 };
 
 struct RepoStatus {

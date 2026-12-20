@@ -52,6 +52,7 @@ struct SyncOptions {
     bool prune_remotes = false;
     bool prune_branches = false;
     bool prune_repos = false;
+    bool dry_run = false;
     int jobs = 0;
     int timeout_seconds = DEFAULT_TIMEOUT;
     bool quiet = false;

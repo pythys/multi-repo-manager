@@ -28,15 +28,34 @@ mrm sync --config myrepos.yml
 mrm sync --config myrepos.yml --jobs 12
 mrm sync --config myrepos.yml --prune
 mrm sync --config myrepos.yml --root "client*"
+mrm sync --config myrepos.yml --prune --dry-run
 ```
 
 Behavior:
 
-- clone missing repos
-- reconcile remotes
-- reconcile branches
-- align current branch when configured
-- process nested dependencies
+- reads the config and the disk, decides every change, then applies the changes;
+  `--dry-run` prints them instead
+- clones missing repos from their `origin`
+- adds missing remotes and updates changed remote URLs
+- creates missing branches from their remote, and fails when the remote does not
+  have the branch
+- never moves an existing branch; at most its upstream is set. Only the default
+  branch of a repository cloned in the same run starts at the commit of its
+  configured remote, which may differ from `origin`
+- switches to the branch with `is_current: true`. The repository fails and keeps
+  its branch, files and index when the switch would overwrite an edited,
+  untracked or ignored file, a merge, rebase or similar is in progress, the
+  branch is checked out in another worktree, or a detached `HEAD` has commits
+  that no branch, tag or remote-tracking ref contains
+- leaves a repository untouched when its config entry cannot be applied, for
+  example a missing repo without an `origin`
+- finishes a parent repository before its children start, also when they are
+  declared in different trees. The children of a failed parent are still synced,
+  but when neither the parent nor the child is on disk the child is not cloned
+  and fails with ``Skipped: parent `<name>` could not be cloned``
+- syncs a repository declared twice, through names or trees that resolve to the
+  same path, only once; the second declaration fails with
+  ``Already declared as `<root>/<name>` ``
 
 Options:
 
@@ -54,16 +73,59 @@ Options:
 - `--prune-repos` (`-P`): remove repository directories not declared in config
 - `--prune` (`-p`): enable `--prune-remotes`, `--prune-branches`, and
   `--prune-repos`
+- `--dry-run` (`-d`): print what sync would do without changing anything, see
+  [sync dry run](#sync-dry-run)
 - `--quiet` (`-q`): suppress mrm status output, see [quiet mode](#quiet-mode)
 
 Notes:
 
 - all prune options are opt-in
-- when pruning branches, the current branch is never deleted
-- when pruning repos, entire repository directories are deleted from disk
+- when pruning branches, the checked-out branch is never deleted; other branches
+  are deleted even with unpushed commits
+- an empty `branches` list leaves the branches of a repository alone, even with
+  `--prune-branches`
+- pruning branches skips the default branch of a repository cloned in the same
+  run; the next run prunes it when it is not in the config
+- when pruning repos, entire repository directories are deleted from disk, even
+  with unpushed or uncommitted work
+- a directory that is, or contains, a repository declared in any tree is never
+  deleted, including trees excluded by `--root` and repositories reached through
+  symbolic links
+- a directory is also kept when it contains the config file in use, or the
+  history of a declared repository: its git directory, the main repository of a
+  linked worktree, or objects borrowed through alternates
+- keeping an undeclared repository for these reasons prints a warning and does
+  not affect the exit code
+- `--prune-repos` exits `1` and changes nothing when a tree in scope has no
+  `repos`, because every repository under its root would be deleted; write
+  `repos: []` if that is meant
 - does not support `--find` (requires parent/child dependencies from config)
 
 See [output modes](#output-modes) for terminal-specific formatting.
+
+### sync dry run
+
+`--dry-run` prints the plan as plain text, also in a terminal. It fetches
+nothing and changes no file, branch or git config, so a problem that only a
+fetch or clone can reveal is not reported. For example, with `--prune-repos`:
+
+```text
+work/app
+  change remote `origin` to git@github.com:org/app.git
+  create branch `dev` tracking `origin/dev`
+  switch to branch `master`
+  keep branch `old`: not in config
+work/tool
+  clone git@github.com:org/tool.git
+delete repo `work/obsolete`
+keep repo `work/plugins`: contains `work/plugins/auth`
+```
+
+- repositories without changes are not listed
+- prints `Nothing would change` when that is the case, except with `--quiet`
+- exits `0`, or `1` when the plan has an error, such as a repository to clone
+  without an `origin` or one that is declared twice; errors are part of the
+  printed plan
 
 ## list
 
@@ -118,6 +180,10 @@ Behavior:
 - a path that is itself a repository is included, recorded with `name: .`
 - outputs YAML config to stdout or saves to file
 - each path becomes one `tree.root` in the generated config
+- `--save` writes relative roots relative to the directory of the saved file, so
+  `mrm find work --save team/mrm.yml` records `../work`; absolute roots stay
+  absolute, and output without `--save` keeps the paths as given
+- exits `1` with a message on stderr when the file cannot be written
 - records repository names, remotes, and local branches with upstream tracking
 
 Options:
@@ -155,8 +221,8 @@ mrm diff | git apply
 
 Behavior:
 
-- scans each tree root declared in the config, resolving relative roots from the
-  current directory
+- scans each tree root declared in the config, resolving relative roots as
+  described in [source options](#source-options)
 - lines starting with `-` are in the config file only; lines starting with `+`
   are on disk only
 - compares the exact text, so comments, custom ordering, and hand formatting
@@ -256,7 +322,8 @@ See [output modes](#output-modes) for terminal-specific formatting.
 
 ## update
 
-Pull latest changes for repositories.
+Fast-forward the current branch of each repository to its upstream, like
+`git pull --ff-only`.
 
 ```sh
 mrm update
@@ -269,8 +336,16 @@ mrm update --find ~/projects
 
 Behavior:
 
-- pulls latest changes from tracking branch
-- operates on current branch in each repository
+- fetches the upstream of the current branch, then fast-forwards when the branch
+  is behind it
+- keeps unrelated edits, staged changes, untracked files and nested repositories
+- leaves a branch that is up to date or ahead unchanged, and says so
+- fails and changes nothing when the branch has diverged, its upstream is
+  missing, a merge or similar operation is in progress, or incoming changes
+  would overwrite an edited, untracked or ignored file
+- never stashes
+- does not check out submodules, and keeps the directory of a submodule removed
+  upstream
 
 Options:
 
@@ -303,9 +378,16 @@ mrm remotesync --find ~/forks --source upstream --target origin --branch master
 Behavior:
 
 - syncs only explicitly selected `--branch` values
-- pulls the source remote branch into the local branch before pushing
-- if source branch is missing, tries local branch fallback; otherwise skips
-- pushes the local branch to the target remote (creates if missing)
+- fetches the branch from both remotes, then pushes the source commit straight
+  to the target branch, creating it when the target does not have it
+- never touches local branches, `HEAD`, staged changes or files, so repositories
+  with uncommitted changes sync too
+- if the source remote is reachable but lacks the branch, pushes the local
+  branch of that name instead; without one, skips the branch with a warning
+- never force-pushes: a target that is ahead or diverged fails
+- an unreachable remote or a refused push also fails; the other branches still
+  run, but the repository ends `FAILED` and the command exits `1`
+- `--dry-run` fetches and compares, but never pushes
 
 Options:
 
@@ -353,13 +435,15 @@ Behavior:
 - runs command in each targeted repository path
 - substitutes placeholders with repository context before execution
 - displays command output to stdout/stderr
+- never runs the command for a repository whose directory is missing; that
+  repository fails
 
 Placeholders:
 
 - `{path}`: full absolute path to repository (e.g.,
     `/home/user/projects/my-app`)
 - `{name}`: repository name only (e.g., `my-app`)
-- `{root}`: tree root path (e.g., `/home/user/projects`)
+- `{root}`: full absolute path to the tree root (e.g., `/home/user/projects`)
 
 Options:
 
@@ -432,6 +516,10 @@ Load repository configuration from YAML file:
 - short form: `-c`
 - supports [filtering](#filtering) to target subset of repos, except in `diff`
 - accepts a git repository reference, see [remote config](#remote-config)
+- relative roots resolve from the directory of the config file, whatever the
+  current directory is; reports show the root as written in the config
+- an invalid config (malformed YAML or no `trees` sequence) makes every command
+  exit `1` with a message on stderr before doing anything; `trees: []` is valid
 
 ### remote config
 
@@ -464,6 +552,7 @@ mrm sync --config git@gitlab.com:org/infra.git//mrm.yml?ref=stable
 Notes:
 
 - works for any command that accepts `--config`
+- relative roots resolve from the current directory
 - the file path is relative to the repository root; `..` and absolute paths are
   rejected
 - private repos work whenever `git clone` of that repo would work for you
@@ -480,7 +569,8 @@ Discover repositories by scanning directories:
 - scans specified paths for Git repositories (`.git` directories)
 - a path that is itself a repository is included, recorded with `name: .`
 - creates in-memory structure equivalent to config file
-- each path becomes one tree root
+- each path becomes one tree root, resolved from the current directory; a path
+  passed twice is used once
 - records remotes and local branches with upstream tracking
 - repeatable: `--find ~/work --find ~/personal`
 - short form: `-f`
@@ -518,7 +608,8 @@ mrm exec --config myrepos.yml --name "*react*" --name "*vue*" --command "fetch -
 
 Filter options:
 
-- `--root <pattern>` (`-r`): filter by tree root (top-level directories)
+- `--root <pattern>` (`-r`): filter by tree root (top-level directories),
+    matched against the root as written in the config or passed to `--find`
 - `--name <pattern>` (`-n`): filter by repository name
 - `--mindepth <N>` (`-l`): minimum repository depth
 - `--maxdepth <N>` (`-L`): maximum repository depth
@@ -568,6 +659,8 @@ Notes:
 - larger values can speed up operations on multiple repositories
 - may increase load on disk/network resources
 - applies to: `sync`, `status`, `update`, `remotesync`, `exec`
+- a failed repository does not stop unrelated ones: its reason is in the report
+  and the command exits `1`
 
 ## output modes
 
@@ -609,7 +702,7 @@ report framing:
 - `exec`, `status`, and `update` print only command or status output
 - `remotesync` prints only branch result lines
 - `list` prints the table or summary without the `mrm list` title
-- `sync` prints nothing on success
+- `sync` prints nothing on success; with `--dry-run` it still prints the plan
 - warnings and errors are still written to stderr with the repository path
 - exit codes are unchanged
 

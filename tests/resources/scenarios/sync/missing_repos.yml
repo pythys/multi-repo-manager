@@ -1,0 +1,6 @@
+trees:
+  - root: work
+  - root: blank
+    repos:
+  - root: empty
+    repos: []

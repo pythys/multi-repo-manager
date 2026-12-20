@@ -7,6 +7,8 @@
     the tracked branch.
 - Run `mrm diff` to preview what regenerating would change.
 - Store `mrm.yml` in a dedicated manager repo so it can be versioned and shared.
+- Keep roots relative: they resolve from the directory of `mrm.yml`, so commands
+  work from any directory with `--config <path>/mrm.yml`.
 - Use a single config file per workspace unless teams need distinct scopes.
 
 Example: adding a repo and regenerating
@@ -40,14 +42,17 @@ Example: stable, predictable layout
 - Use `mrm status` before `mrm update` to understand repo health.
 - Use `--root` patterns to target subsets for risky operations.
 - Enable prune flags only when you are confident the config is authoritative.
-- Pruning deletes remotes/branches that are not in `mrm.yml` (current branch is
-  never deleted).
+- Pruning deletes repos, remotes and branches that are not in `mrm.yml`, even
+  with unpushed work. The checked-out branch and directories that contain a
+  declared repo, its history or the config file are never deleted.
+- Preview with `mrm sync --prune --dry-run` before pruning.
 
-Example: target a subset and dry-run branch syncs
+Example: target a subset and dry-run syncs
 
 ```sh
 mrm status --root "work*"
 mrm update --root "work*"
+mrm sync --root "work*" --prune --dry-run
 mrm remotesync --source upstream --target origin --branch master --dry-run
 ```
 

@@ -2,7 +2,7 @@
 #include "core/tree.hpp"
 #include "persistence/config.hpp"
 #include "persistence/discovery.hpp"
-#include <fstream>
+#include "util/common.hpp"
 #include <iostream>
 #include <string>
 #include <vector>
@@ -28,9 +28,10 @@ int run_find(
     }
 
     if (!save_path.empty()) {
-        std::ofstream file(save_path);
-        file << make_config_file(trees);
-        file.close();
+        for (auto &tree : trees) {
+            tree.root = root_relative_to(save_path, tree.root);
+        }
+        write_file(save_path, make_config_file(trees));
         std::cout << "Config saved to " << save_path << "\n";
     } else {
         std::cout << make_config(trees) << "\n";

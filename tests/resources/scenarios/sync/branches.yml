@@ -1,0 +1,14 @@
+trees:
+  - root: work
+    repos:
+      - name: app
+        remotes:
+          - name: origin
+            url: origin
+        branches:
+          - name: master
+            remote: origin
+            is_current: true
+          - name: dev
+            remote: origin
+            is_current: false

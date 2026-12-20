@@ -8,7 +8,9 @@ set(UNIT_TESTS
     unit/completion_tests.cpp
     unit/config_diff_tests.cpp
     unit/find_tests.cpp
+    unit/repo_run_tests.cpp
     unit/runtime_tests.cpp
+    unit/sync_plan_tests.cpp
     unit/tracker_tests.cpp
     unit/output_view_tests.cpp
     unit/config_tests.cpp
@@ -23,6 +25,7 @@ foreach(test_src ${UNIT_TESTS})
 endforeach()
 
 set(INTEGRATION_TESTS
+    integration/config_loading_tests.cpp
     integration/sync_tests.cpp
     integration/remotesync_tests.cpp
     integration/status_tests.cpp

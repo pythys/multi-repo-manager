@@ -19,6 +19,9 @@ Run in order:
 
 ## Notes for Agents
 
+- Commit only on branches you create, never on master or a maintainer's
+  branch, and never push. Maintainers squash your branch into theirs with
+  their own message.
 - Write tests for critical functionality without breaking public signatures.
 - Do not inline yaml in testing code, instead use well named scenario files.
 - Keep documentation in "/docs" in sync with code changes.

@@ -1,0 +1,23 @@
+trees:
+  - root: work
+    repos:
+      - name: app
+        remotes:
+          - name: origin
+            url: missing
+        branches: []
+      - name: app/lib
+        remotes:
+          - name: origin
+            url: origin
+        branches: []
+      - name: app/lib/leaf
+        remotes:
+          - name: origin
+            url: origin
+        branches: []
+      - name: other
+        remotes:
+          - name: origin
+            url: origin
+        branches: []

@@ -46,7 +46,10 @@ mrm remotesync --source upstream --target origin \
 
 Notes:
 
-- `remotesync` pulls the source remote into the local branch before pushing.
-- If the source branch is missing, it falls back to a local branch when present.
-- Repositories with uncommitted changes are skipped and reported as failed.
-  Commit or stash local work before running `remotesync`.
+- `remotesync` pushes from remote to remote. Local branches and files are never
+  touched, so there is no need to commit or stash local work first.
+- A branch missing from your fork is created.
+- If upstream lacks the branch, your local branch of that name is pushed
+  instead. Without one, the branch is skipped with a warning.
+- A fork that is ahead of or diverged from upstream is reported as failed and
+  left unchanged. Merge or rebase by hand, then run `remotesync` again.

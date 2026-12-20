@@ -1,0 +1,8 @@
+trees:
+  - root: wc
+    repos: []
+  - root: wc/inner
+    repos:
+      - name: r
+        remotes: []
+        branches: []
