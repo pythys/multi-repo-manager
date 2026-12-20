@@ -6,10 +6,6 @@
 #include <string>
 #include <vector>
 
-void write_config(
-    const std::vector<Tree> &trees,
-    const std::string &config_file);
-
 std::string make_config(const std::vector<Tree> &trees);
 
 struct ConfigDocument {

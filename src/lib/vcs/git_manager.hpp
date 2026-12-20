@@ -15,8 +15,6 @@ enum class BranchSyncState : std::uint8_t {
     DIVERGED,
 };
 
-enum class SwitchMode : std::uint8_t { PRESERVE, FORCE };
-
 class GitManager {
   public:
     static bool is_repo(const std::string &path);
@@ -64,10 +62,8 @@ class GitManager {
     static bool
     branch_exists(const std::string &path, const std::string &branch_name);
 
-    static void switch_branch(
-        const std::string &path,
-        const std::string &branch_name,
-        SwitchMode mode = SwitchMode::PRESERVE);
+    static void
+    switch_branch(const std::string &path, const std::string &branch_name);
 
     static void
     reset_hard(const std::string &path, const std::string &revision);
@@ -92,13 +88,6 @@ class GitManager {
         const std::string &path,
         const std::string &source,
         const std::string &target);
-
-    static BranchSyncState compare_branch_to_remote(
-        const std::string &path,
-        const std::string &source_branch,
-        const std::string &target_remote,
-        const std::string &target_branch,
-        int timeout = DEFAULT_TIMEOUT);
 
     static RepoStatus get_status(const std::string &path);
 };

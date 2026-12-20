@@ -1198,8 +1198,7 @@ bool GitManager::branch_exists(
 
 void GitManager::switch_branch(
     const std::string &path,
-    const std::string &branch_name,
-    SwitchMode mode) {
+    const std::string &branch_name) {
     const GitRepository repo(open_repository(path));
     GitReference branch_ref;
     const int lookup_code = git_branch_lookup(
@@ -1222,38 +1221,17 @@ void GitManager::switch_branch(
     }
     const git_oid target =
         lookup_ref_oid(repo.get(), git_reference_name(branch_ref.get()));
-    if (mode == SwitchMode::FORCE) {
-        GitObject commit;
-        check_error(
-            git_reference_peel(
-                commit.get_address(),
-                branch_ref.get(),
-                GIT_OBJECT_COMMIT),
-            "Failed to peel branch reference in " + path);
-        git_checkout_options options;
-        git_checkout_options_init(&options, GIT_CHECKOUT_OPTIONS_VERSION);
-        options.checkout_strategy = GIT_CHECKOUT_FORCE;
-        check_error(
-            git_checkout_tree(repo.get(), commit.get(), &options),
-            "Failed to checkout branch tree in " + path);
-    } else {
-        GitIndex index;
-        check_error(
-            git_repository_index(index.get_address(), repo.get()),
-            "Failed to open index in " + path);
-        git_oid head{};
-        const bool has_files =
-            git_index_entrycount(index.get()) > 0 &&
-            git_reference_name_to_id(&head, repo.get(), "HEAD") == 0;
-        GitDiff diff;
-        diff_commits(
-            repo.get(),
-            path,
-            has_files ? &head : nullptr,
-            target,
-            diff);
-        advance_worktree(repo.get(), path, target, diff.get(), DELETED_STATUS);
-    }
+    GitIndex index;
+    check_error(
+        git_repository_index(index.get_address(), repo.get()),
+        "Failed to open index in " + path);
+    git_oid head{};
+    const bool has_files =
+        git_index_entrycount(index.get()) > 0 &&
+        git_reference_name_to_id(&head, repo.get(), "HEAD") == 0;
+    GitDiff diff;
+    diff_commits(repo.get(), path, has_files ? &head : nullptr, target, diff);
+    advance_worktree(repo.get(), path, target, diff.get(), DELETED_STATUS);
     check_error(
         git_repository_set_head(
             repo.get(),
@@ -1416,25 +1394,6 @@ BranchSyncState GitManager::compare_branches(
         return BranchSyncState::DIVERGED;
     }
     return BranchSyncState::SOURCE_AHEAD;
-}
-
-BranchSyncState GitManager::compare_branch_to_remote(
-    const std::string &path,
-    const std::string &source_branch,
-    const std::string &target_remote,
-    const std::string &target_branch,
-    int timeout) {
-    const auto target =
-        fetch_branch(path, target_remote, target_branch, timeout);
-    if (!target) {
-        throw std::runtime_error(
-            "Missing remote branch " + target_remote + "/" + target_branch +
-            " in " + path);
-    }
-    return compare_branches(
-        path,
-        std::string(BRANCH_PREFIX) + source_branch,
-        *target);
 }
 
 RepoStatus GitManager::get_status(const std::string &path) {

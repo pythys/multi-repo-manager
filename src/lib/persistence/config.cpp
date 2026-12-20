@@ -455,22 +455,6 @@ root_relative_to(const std::string &config_file, const std::string &root) {
     return (relative.empty() ? path : relative).generic_string();
 }
 
-void write_config(
-    const std::vector<Tree> &trees,
-    const std::string &config_file) {
-    const std::string config = make_config(trees);
-    std::ofstream file(config_file);
-    if (!file.is_open()) {
-        throw std::runtime_error(
-            "Failed to open file for writing: " + config_file);
-    }
-    file << config;
-    if (file.fail()) {
-        throw std::runtime_error("Failed to write to file: " + config_file);
-    }
-    file.close();
-}
-
 std::vector<Tree> get_config(const std::string &config_file) {
     return load_config_strict(config_file).trees;
 }

@@ -17,7 +17,6 @@ class TrackedOperation {
     ~TrackedOperation();
 
     Tracker &tracker();
-    OutputView &view();
 
     TrackedOperation(const TrackedOperation &) = delete;
     TrackedOperation &operator=(const TrackedOperation &) = delete;

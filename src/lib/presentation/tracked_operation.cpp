@@ -24,7 +24,3 @@ TrackedOperation::~TrackedOperation() {
 Tracker &TrackedOperation::tracker() {
     return tracker_;
 }
-
-OutputView &TrackedOperation::view() {
-    return *view_;
-}

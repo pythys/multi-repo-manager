@@ -1,6 +1,7 @@
 #include "command/find.hpp"
 #include "persistence/config.hpp"
 #include "test_utils.hpp"
+#include "util/common.hpp"
 #include "vcs/git_guard.hpp"
 #include "vcs/git_manager.hpp"
 #include <filesystem>
@@ -74,7 +75,7 @@ TEST(ConfigTests, RootRepoBecomesParentOfNested) {
     const std::vector<Tree> input = {
         make_test_tree(".", {make_test_repo("."), make_test_repo("child")}),
     };
-    write_config(input, config);
+    write_file(config, make_config_file(input));
 
     const std::vector<Tree> trees = get_dependencies(config);
     ASSERT_EQ(1, trees.size());
@@ -352,13 +353,13 @@ TEST(ConfigTests, ConfigDepthAppliesBeforeNameFiltering) {
 TEST(ConfigTests, RejectsDuplicateRepositories) {
     TempDir temp;
     const std::string config = (temp.path() / "repos.yml").string();
-    write_config(
-        {
+    write_file(
+        config,
+        make_config_file({
             make_test_tree(
                 "projects",
                 {make_test_repo("app"), make_test_repo("app")}),
-        },
-        config);
+        }));
 
     EXPECT_THROW(get_config(config), std::runtime_error);
 }
