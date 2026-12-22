@@ -2,6 +2,7 @@
 #include "core/tree.hpp"
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <ftxui/component/component.hpp>
 #include <ftxui/component/loop.hpp>
@@ -13,8 +14,10 @@
 #include <iostream>
 #include <mutex>
 #include <numeric>
+#include <optional>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -23,6 +26,14 @@ namespace {
 constexpr std::size_t kScrollSingleStep = 1;
 constexpr std::size_t kScrollWheelStep = 3;
 constexpr int kInterruptedExitCode = 130;
+constexpr std::chrono::milliseconds kInputDrainTimeout{500};
+constexpr std::string_view kDisableMouseTracking = "\x1b[?1000l"
+                                                   "\x1b[?1002l"
+                                                   "\x1b[?1003l"
+                                                   "\x1b[?1006l"
+                                                   "\x1b[?1015l";
+constexpr std::string_view kRequestTerminalStatus = "\x1b[5n";
+constexpr const char *kTerminalStatusReply = "\x1b[0n";
 
 std::string convert_phase_to_string(RepoPhase phase) {
     switch (phase) {
@@ -535,13 +546,7 @@ void render_tui_output(const Tracker &tracker, DisplayFormat format) {
 }
 
 void reset_terminal_state() {
-    std::cout << "\x1b[0 q"
-              << "\x1b[?1000l"
-              << "\x1b[?1002l"
-              << "\x1b[?1003l"
-              << "\x1b[?1006l"
-              << "\x1b[?1015l";
-    std::cout.flush();
+    std::cout << "\x1b[0 q" << kDisableMouseTracking << std::flush;
 }
 
 class TextView final : public OutputView {
@@ -704,7 +709,9 @@ class TuiView final : public OutputView {
 
     void attach_screen(ftxui::ScreenInteractive &screen) {
         std::scoped_lock<std::mutex> lock(screen_mutex_);
-        exit_loop_ = screen.ExitLoopClosure();
+        exit_loop_ = [this, &screen] {
+            screen.Post([this] { begin_input_drain(); });
+        };
         post_refresh_ = [&screen] { screen.PostEvent(ftxui::Event::Custom); };
         if (stop_requested_) {
             exit_loop_();
@@ -717,6 +724,20 @@ class TuiView final : public OutputView {
         exit_loop_ = {};
     }
 
+    void begin_input_drain() {
+        if (drain_deadline_) {
+            return;
+        }
+        drain_deadline_ = std::chrono::steady_clock::now() + kInputDrainTimeout;
+        std::cout << kDisableMouseTracking << kRequestTerminalStatus
+                  << std::flush;
+    }
+
+    [[nodiscard]] bool input_drain_expired() const {
+        return drain_deadline_ &&
+               std::chrono::steady_clock::now() >= *drain_deadline_;
+    }
+
     void run_ui_loop() {
         auto screen = ftxui::ScreenInteractive::Fullscreen();
         screen.ForceHandleCtrlC(false);
@@ -726,6 +747,11 @@ class TuiView final : public OutputView {
         auto component = ftxui::CatchEvent(renderer, [&](ftxui::Event event) {
             if (event == ftxui::Event::CtrlC) {
                 interrupted = true;
+                begin_input_drain();
+                return true;
+            }
+            if (drain_deadline_ &&
+                event == ftxui::Event::Special(kTerminalStatusReply)) {
                 screen.Exit();
                 return true;
             }
@@ -735,7 +761,12 @@ class TuiView final : public OutputView {
         {
             ftxui::Loop loop(&screen, component);
             attach_screen(screen);
-            loop.Run();
+            while (!loop.HasQuitted()) {
+                loop.RunOnceBlocking();
+                if (input_drain_expired()) {
+                    screen.Exit();
+                }
+            }
             detach_screen();
         }
         reset_terminal_state();
@@ -757,6 +788,7 @@ class TuiView final : public OutputView {
     std::function<void()> post_refresh_;
     std::function<void()> exit_loop_;
     bool stop_requested_ = false;
+    std::optional<std::chrono::steady_clock::time_point> drain_deadline_;
     std::size_t selected_line_ = 0;
     std::size_t line_count_ = 0;
 };

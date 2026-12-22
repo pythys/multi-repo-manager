@@ -6,9 +6,17 @@
 #include <gtest/gtest.h>
 #include <iostream>
 #include <sstream>
+#include <stdexcept>
 #include <streambuf>
 #include <string>
 #include <thread>
+
+#if !defined(_WIN32) && !defined(_WIN64)
+#include <array>
+#include <poll.h>
+#include <string_view>
+#include <unistd.h>
+#endif
 
 namespace {
 constexpr std::chrono::seconds kHangTimeout{20};
@@ -21,6 +29,75 @@ class SlowTerminalBuffer final : public std::stringbuf {
         return std::stringbuf::sync();
     }
 };
+
+#if !defined(_WIN32) && !defined(_WIN64)
+class PipedStdin {
+  public:
+    PipedStdin() : saved_(dup(STDIN_FILENO)) {
+        if (pipe(pipe_.data()) != 0 || dup2(pipe_[0], STDIN_FILENO) < 0) {
+            throw std::runtime_error("cannot redirect stdin");
+        }
+    }
+
+    ~PipedStdin() {
+        if (saved_ >= 0) {
+            dup2(saved_, STDIN_FILENO);
+            close(saved_);
+        }
+        close(pipe_[0]);
+        close(pipe_[1]);
+    }
+
+    PipedStdin(const PipedStdin &) = delete;
+    PipedStdin &operator=(const PipedStdin &) = delete;
+
+    void send(std::string_view input) const {
+        if (write(pipe_[1], input.data(), input.size()) < 0) {
+            throw std::runtime_error("cannot write to stdin");
+        }
+    }
+
+    [[nodiscard]] bool has_unread_input() const {
+        pollfd descriptor{.fd = pipe_[0], .events = POLLIN, .revents = 0};
+        return poll(&descriptor, 1, 0) > 0;
+    }
+
+  private:
+    int saved_;
+    std::array<int, 2> pipe_{};
+};
+
+class ScrollingTerminalBuffer final : public std::stringbuf {
+  public:
+    explicit ScrollingTerminalBuffer(const PipedStdin &input)
+        : input_(&input) {}
+
+  protected:
+    int sync() override {
+        const std::string output = str();
+        const std::string_view fresh =
+            std::string_view(output).substr(processed_);
+        processed_ = output.size();
+        if (fresh.find("\x1b[?1003h") != std::string_view::npos) {
+            tracking_mouse_ = true;
+        }
+        if (tracking_mouse_ &&
+            fresh.find("\x1b[?1003l") != std::string_view::npos) {
+            tracking_mouse_ = false;
+            input_->send("\x1b[<65;38;13M\x1b[<65;38;13M");
+        }
+        if (fresh.find("\x1b[5n") != std::string_view::npos) {
+            input_->send("\x1b[0n");
+        }
+        return std::stringbuf::sync();
+    }
+
+  private:
+    const PipedStdin *input_;
+    std::size_t processed_ = 0;
+    bool tracking_mouse_ = false;
+};
+#endif
 
 class CoutRedirect {
   public:
@@ -297,3 +374,23 @@ TEST(OutputViewTests, TuiViewStopsWhenWorkFinishesBeforeLoopStarts) {
 
     EXPECT_NE(std::string::npos, terminal.str().find("test-repo"));
 }
+
+#if !defined(_WIN32) && !defined(_WIN64)
+TEST(OutputViewTests, TuiViewConsumesMouseInputBeforeExit) {
+    Tracker tracker;
+    tracker.populate(make_test_trees());
+
+    const PipedStdin input;
+    ScrollingTerminalBuffer terminal(input);
+    {
+        const CoutRedirect redirect(terminal);
+        auto view =
+            create_output_view(OutputMode::TUI, DisplayFormat::TABLE, tracker);
+        view->start();
+        stop_or_abort_on_hang(*view);
+    }
+
+    EXPECT_NE(std::string::npos, terminal.str().find("\x1b[?1003l"));
+    EXPECT_FALSE(input.has_unread_input());
+}
+#endif
