@@ -8,8 +8,8 @@
 
 namespace {
 SyncObservation declare(const std::string &scenario) {
-    auto trees = get_dependencies(
-        std::string(TEST_RESOURCES_DIR) + "/scenarios/sync/" + scenario);
+    auto trees = list_parents_first(get_config(
+        std::string(TEST_RESOURCES_DIR) + "/scenarios/sync/" + scenario));
     for (auto &tree : trees) {
         tree.path = "/disk/" + tree.root;
     }
@@ -19,6 +19,7 @@ SyncObservation declare(const std::string &scenario) {
         .repos_on_disk = {},
         .held = {},
         .found = {},
+        .duplicates = {},
     };
 }
 
@@ -48,6 +49,20 @@ SyncOptions prune_all() {
 std::string
 plan(const SyncObservation &observation, const SyncOptions &options = {}) {
     return render_sync_plan(plan_sync(observation, options));
+}
+
+std::vector<std::string> relations(const SyncPlan &plan) {
+    std::vector<std::string> lines;
+    for (const auto &repo : plan.repos) {
+        const std::string label = repo.root + ":" + repo.name;
+        if (repo.parent) {
+            const RepoPlan &parent = plan.repos.at(*repo.parent);
+            lines.push_back(label + " in " + parent.root + ":" + parent.name);
+        } else {
+            lines.push_back(label);
+        }
+    }
+    return lines;
 }
 } // namespace
 
@@ -118,7 +133,7 @@ TEST(SyncPlanTests, NothingChangesWhenTheDiskMatchesTheConfig) {
             "/disk/work/app/lib",
             on_disk(
                 {remote("origin", "lib-url")},
-                {branch("main", "origin", true)}),
+                {branch("master", "origin", true)}),
         },
     };
     EXPECT_EQ("Nothing would change\n", plan(observation));
@@ -178,9 +193,40 @@ TEST(SyncPlanTests, ReposThatCannotBeSyncedAreErrors) {
         plan(observation));
 }
 
+TEST(SyncPlanTests, RemotesWithoutAUrlAreOnlyKeptAsTheyAre) {
+    auto observation = declare("plan_empty_urls.yml");
+    const std::string tool_error =
+        "work/tool\n"
+        "  error: Remote `fork` has no URL in config\n";
+    EXPECT_EQ(
+        "work/app\n"
+        "  error: Remote `origin` has no URL to clone from\n" +
+            tool_error + "Nothing would change\n",
+        plan(observation));
+
+    observation.repos_on_disk = {
+        {"/disk/work/app", on_disk({remote("origin", "")})},
+        {"/disk/work/tool", on_disk({remote("origin", "tool-url")})},
+    };
+    EXPECT_EQ(tool_error + "Nothing would change\n", plan(observation));
+
+    auto &tool = observation.repos_on_disk.at("/disk/work/tool");
+    tool.remotes = {remote("fork", "fork-url"), remote("origin", "tool-url")};
+    EXPECT_EQ(tool_error + "Nothing would change\n", plan(observation));
+
+    tool.remotes = {remote("fork", ""), remote("origin", "old-url")};
+    EXPECT_EQ(
+        "work/tool\n"
+        "  change remote `origin` to tool-url\n",
+        plan(observation));
+}
+
 TEST(SyncPlanTests, ReposAreRelatedByResolvedPathAcrossTrees) {
     auto observation = declare("crossed_trees.yml");
     observation.resolved_paths = {{"/disk/alias/app", "/disk/work/app"}};
+    observation.duplicates = {
+        {{.root = "alias", .name = "app"}, "Already declared as `work/app`"},
+    };
     const std::string duplicate = "alias/app\n"
                                   "  error: Already declared as `work/app`\n";
     EXPECT_EQ(
@@ -198,6 +244,73 @@ TEST(SyncPlanTests, ReposAreRelatedByResolvedPathAcrossTrees) {
         "work/app\n"
         "  error: No remote `origin` to clone from\n" +
             duplicate + "Nothing would change\n",
+        plan(observation));
+}
+
+TEST(SyncPlanTests, ReposFollowTheClosestRepoThatEnclosesThem) {
+    auto observation = declare("nested_out_of_order.yml");
+    observation.resolved_paths = {{"/disk/work/.", "/disk/work"}};
+    const std::vector<std::string> in_work = {
+        "work:.",
+        "work:lib in work:.",
+        "work:app in work:.",
+        "work:app/plugins/auth in work:app",
+        "work:app/plugins/auth/vendor/deep in work:app/plugins/auth",
+        "work:app-old in work:.",
+        "work:app-old/lib in work:app-old",
+        "work/lib/vendor:json in work:lib",
+        "work/lib/vendor:json/parser in work/lib/vendor:json",
+    };
+    auto apart = in_work;
+    apart.insert(
+        apart.end(),
+        {
+            "other:deep/down/repo",
+            "other:tool",
+            "other:tool/addon in other:tool",
+        });
+    EXPECT_EQ(apart, relations(plan_sync(observation, {})));
+
+    observation.resolved_paths = {
+        {"/disk/work/.", "/disk/work"},
+        {"/disk/other/deep/down/repo", "/disk/work/app/down/repo"},
+        {"/disk/other/tool", "/disk/work/lib/vendor/json/tool"},
+        {"/disk/other/tool/addon", "/disk/work/lib/vendor/json/tool/addon"},
+    };
+    auto linked = in_work;
+    linked.insert(
+        linked.end(),
+        {
+            "other:deep/down/repo in work:app",
+            "other:tool in work/lib/vendor:json",
+            "other:tool/addon in other:tool",
+        });
+    EXPECT_EQ(linked, relations(plan_sync(observation, {})));
+}
+
+TEST(SyncPlanTests, ARepoAtTheFilesystemRootEnclosesEveryOther) {
+    auto observation = declare("crossed_trees.yml");
+    observation.resolved_paths = {{"/disk/alias/app", "/"}};
+    EXPECT_EQ(
+        (std::vector<std::string>{
+            "work/app/plugins:auth in work:app",
+            "work:app in alias:app",
+            "alias:app",
+        }),
+        relations(plan_sync(observation, {})));
+}
+
+TEST(SyncPlanTests, ChildrenWaitForADuplicateDeclaredFirstOutOfScope) {
+    auto observation = declare("plan.yml");
+    observation.duplicates = {
+        {{.root = "work", .name = "app"}, "Already declared as `main/app`"},
+    };
+    EXPECT_EQ(
+        "work/app\n"
+        "  error: Already declared as `main/app`\n"
+        "work/app/lib\n"
+        "  error: Skipped: parent `app` could not be cloned\n"
+        "Nothing would change\n",
         plan(observation));
 }
 
@@ -230,4 +343,50 @@ TEST(SyncPlanTests, PruneKeepsWhateverADeclaredRepoIsReachedThrough) {
         "keep repo `work/app`: contains `work/app/auth`\n"
         "keep repo `fork/deep`: contains `fork/deep/lib`\n",
         plan(observation, prune_all()));
+}
+
+TEST(SyncPlanTests, PruneKeepsWhateverHoldsAnotherPathToADeclaredRepo) {
+    SyncObservation observation;
+    observation.held = {
+        {.label = "work/app", .path = "/mount/app", .depends_on = {}},
+    };
+    observation.found = {
+        {.label = "outer", .path = "/disk/outer", .inside = {"/disk/outer"}},
+        {
+            .label = "outer/app",
+            .path = "/mount/app",
+            .inside = {"/mount/app", "/disk/outer"},
+        },
+        {
+            .label = "outer/junk",
+            .path = "/disk/outer/junk",
+            .inside = {"/disk/outer/junk", "/disk/outer"},
+        },
+    };
+    EXPECT_EQ(
+        "delete repo `outer/junk`\n"
+        "keep repo `outer`: contains `work/app`\n",
+        plan(observation, prune_all()));
+}
+
+TEST(SyncPlanTests, PruneDeletesNothingWhenADeclaredRepoCannotBeRead) {
+    SyncObservation observation;
+    observation.held = {
+        {
+            .label = "work/app",
+            .path = "/disk/work/app",
+            .depends_on = {},
+            .error = "broken",
+        },
+        {.label = "work/lib", .path = "/disk/work/lib", .depends_on = {}},
+    };
+    observation.found = {{.label = "work/junk", .path = "/disk/work/junk"}};
+    const SyncPlan refused = plan_sync(observation, prune_all());
+    EXPECT_TRUE(refused.pruned.empty());
+    EXPECT_TRUE(has_errors(refused));
+    EXPECT_EQ(
+        "error: Deleting no repo: cannot read declared repo `work/app`: "
+        "broken\n"
+        "Nothing would change\n",
+        render_sync_plan(refused));
 }

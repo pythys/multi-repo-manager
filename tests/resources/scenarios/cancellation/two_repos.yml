@@ -1,0 +1,11 @@
+trees:
+  - root: work
+    repos:
+      - name: app
+        remotes:
+          - name: origin
+            url: REMOTE
+      - name: lib
+        remotes:
+          - name: origin
+            url: REMOTE

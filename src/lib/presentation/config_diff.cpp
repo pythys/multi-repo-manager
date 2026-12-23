@@ -1,11 +1,10 @@
 #include "presentation/config_diff.hpp"
+#include "vcs/git_resource.hpp"
 #include <algorithm>
 #include <cstddef>
 #include <git2.h>
-#include <memory>
 #include <optional>
 #include <sstream>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -13,11 +12,11 @@
 #include <yaml-cpp/yaml.h>
 
 namespace {
-constexpr std::string_view kBold = "\x1b[1m";
-constexpr std::string_view kRed = "\x1b[31m";
-constexpr std::string_view kGreen = "\x1b[32m";
-constexpr std::string_view kCyan = "\x1b[36m";
-constexpr std::string_view kReset = "\x1b[m";
+constexpr std::string_view BOLD = "\x1b[1m";
+constexpr std::string_view RED = "\x1b[31m";
+constexpr std::string_view GREEN = "\x1b[32m";
+constexpr std::string_view CYAN = "\x1b[36m";
+constexpr std::string_view RESET = "\x1b[m";
 
 struct Span {
     int begin;
@@ -49,12 +48,12 @@ std::vector<std::string> split_lines(const std::string &text) {
 }
 
 std::string_view trim(std::string_view line) {
-    constexpr std::string_view blanks = " \t\r";
-    const std::size_t first = line.find_first_not_of(blanks);
+    constexpr std::string_view BLANKS = " \t\r";
+    const std::size_t first = line.find_first_not_of(BLANKS);
     if (first == std::string_view::npos) {
         return {};
     }
-    return line.substr(first, line.find_last_not_of(blanks) - first + 1);
+    return line.substr(first, line.find_last_not_of(BLANKS) - first + 1);
 }
 
 int next_start(const std::vector<int> &starts, int begin, int fallback) {
@@ -162,17 +161,10 @@ class ConfigOutline {
 };
 
 void check(int code) {
-    if (code < 0) {
-        const git_error *error = git_error_last();
-        throw std::runtime_error(
-            std::string("Failed to generate diff: ") +
-            (error ? error->message : "unknown error"));
-    }
+    check_error(code, "Failed to generate diff");
 }
 
-using Patch = std::unique_ptr<git_patch, decltype(&git_patch_free)>;
-
-Patch make_patch(
+git_patch *make_patch(
     const std::string &path,
     const std::string &before,
     const std::string &after) {
@@ -193,14 +185,13 @@ Patch make_patch(
         after.size(),
         path.c_str(),
         &options));
-    return {patch, git_patch_free};
+    return patch;
 }
 
 std::string file_header(git_patch *patch) {
-    git_buf buffer = GIT_BUF_INIT_CONST(nullptr, 0);
-    check(git_patch_to_buf(&buffer, patch));
-    const std::string text(buffer.ptr, buffer.size);
-    git_buf_dispose(&buffer);
+    GitBuffer buffer;
+    check(git_patch_to_buf(buffer.get(), patch));
+    const std::string text(buffer.get_ptr());
     const std::size_t begin = text.find("\n--- ") + 1;
     return text.substr(begin, text.find("\n@@ ", begin) + 1 - begin);
 }
@@ -214,16 +205,16 @@ paint(std::string_view text, std::string_view color, DiffStyle style) {
         text.ends_with('\n') ? text.size() - 1 : text.size();
     return std::string(color)
         .append(text.substr(0, length))
-        .append(kReset)
+        .append(RESET)
         .append(text.substr(length));
 }
 
 std::string_view line_color(char origin) {
     switch (origin) {
     case GIT_DIFF_LINE_ADDITION:
-        return kGreen;
+        return GREEN;
     case GIT_DIFF_LINE_DELETION:
-        return kRed;
+        return RED;
     default:
         return {};
     }
@@ -275,7 +266,7 @@ std::string render_hunk(
 
     const std::string header = std::data(hunk->header);
     std::string result =
-        paint(header.substr(0, header.find(" @@") + 3), kCyan, style);
+        paint(header.substr(0, header.find(" @@") + 3), CYAN, style);
     if (heading && !heading->empty()) {
         result += " " + *heading;
     }
@@ -294,11 +285,11 @@ std::string render_config_diff(
 
     const ConfigOutline before_outline(before);
     const ConfigOutline after_outline(after);
-    const Patch patch = make_patch(path, before, after);
+    const GitPatch patch(make_patch(path, before, after));
 
     std::string result;
     for (const auto &line : split_lines(file_header(patch.get()))) {
-        result += paint(line, kBold, style) + "\n";
+        result += paint(line, BOLD, style) + "\n";
     }
     for (std::size_t i = 0; i < git_patch_num_hunks(patch.get()); ++i) {
         result +=

@@ -56,7 +56,8 @@ build: deps ## Compile and generate artifacts
 test: build ## Run all tests
 	$(call check_bin, ctest)
 	@echo "Running tests..."
-	@cd build && ctest $(if $(TESTTYPE),-L $(TESTTYPE))
+	@cd build && ctest --output-on-failure --no-tests=error \
+		$(if $(TESTTYPE),-L $(TESTTYPE))
 
 .PHONY: lint
 lint: ## Lint and report issues
@@ -131,11 +132,7 @@ dockerize: ## Build docker image "mrm"
 
 .PHONY: version
 version: ## Update version across files (VERSION=1.2.3)
-	@if [ -n "$(VERSION)" ]; then \
-		echo "$(VERSION)" > VERSION; \
-	fi
-	@version=$$(cat VERSION | tr -d '[:space:]'); \
-	sh scripts/update-version.sh "$$version"
+	@sh scripts/update-version.sh "$(or $(VERSION),$(shell cat VERSION))"
 
 define target_help
 	awk 'BEGIN {FS = ":.*## "}; {printf "\033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -155,5 +152,5 @@ help: ## Show this help
 	@echo "CONTAINER:       \"docker\", \"podman\" - default: first found"
 	@echo "COMPILER:        \"clang\", \"gcc\" - default: \"clang\""
 	@echo "SCANFILTER:      <regex> - default: \"(src|tests)/.*\\.cpp\$$\""
-	@echo "TESTTYPE:        \"unit\", \"integration\" - default: all tests"
-	@echo "VERSION:         <version> - update VERSION file before propagating"
+	@echo "TESTTYPE:        \"unit\", \"integration\", \"network\" - default: all tests"
+	@echo "VERSION:         <version> - default: content of the VERSION file"

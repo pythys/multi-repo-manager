@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 set -eu
 
-REPO_BASE_URL="https://github.com/pythys/multi-repo-manager"
+REPO_BASE_URL="${MRM_BASE_URL:-https://github.com/pythys/multi-repo-manager}"
 PROJECT_NAME="mrm"
 DEFAULT_BIN_DIR="$HOME/.local/bin"
 
@@ -10,7 +10,7 @@ usage() {
 Usage: install.sh --version <version> [--bin-dir <dir>]
 
 Options:
-  --version   Release version tag (required)
+  --version   Release version, with or without a leading v (required)
   --bin-dir   Install directory (optional, default: ~/.local/bin)
   -h, --help  Show this help message
 EOF
@@ -47,7 +47,24 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 
+VERSION="${VERSION#v}"
 [ -n "$VERSION" ] || die "--version is required"
+
+if command -v sha256sum >/dev/null 2>&1; then
+  sha256() { sha256sum; }
+elif command -v shasum >/dev/null 2>&1; then
+  sha256() { shasum -a 256; }
+else
+  die "sha256sum or shasum is required"
+fi
+
+if command -v curl >/dev/null 2>&1; then
+  download() { curl -fsSL "$1" -o "$2"; }
+elif command -v wget >/dev/null 2>&1; then
+  download() { wget -qO "$2" "$1"; }
+else
+  die "curl or wget is required"
+fi
 
 OS_NAME="$(uname -s | tr '[:upper:]' '[:lower:]')"
 case "$OS_NAME" in
@@ -64,13 +81,7 @@ case "$ARCH_NAME" in
 esac
 
 ASSET_NAME="${PROJECT_NAME}_${VERSION}_${OS_NAME}_${ARCH_NAME}.tar.gz"
-RELEASES_URL="${REPO_BASE_URL}/releases"
-TAG="$VERSION"
-case "$TAG" in
-  v*) : ;;
-  *) TAG="v$TAG" ;;
-esac
-DOWNLOAD_URL="${RELEASES_URL}/download/${TAG}/${ASSET_NAME}"
+DOWNLOAD_URL="${REPO_BASE_URL}/releases/download/v${VERSION}"
 
 TMP_DIR="$(mktemp -d)"
 cleanup() {
@@ -79,14 +90,19 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 DOWNLOAD_PATH="$TMP_DIR/$ASSET_NAME"
+SUMS_PATH="$TMP_DIR/SHA256SUMS"
 
-if command -v curl >/dev/null 2>&1; then
-  curl -fsSL "$DOWNLOAD_URL" -o "$DOWNLOAD_PATH"
-elif command -v wget >/dev/null 2>&1; then
-  wget -qO "$DOWNLOAD_PATH" "$DOWNLOAD_URL"
-else
-  die "curl or wget is required"
-fi
+for FILE_NAME in SHA256SUMS "$ASSET_NAME"; do
+  download "$DOWNLOAD_URL/$FILE_NAME" "$TMP_DIR/$FILE_NAME" ||
+    die "cannot download $DOWNLOAD_URL/$FILE_NAME"
+done
+
+EXPECTED_SUM="$(awk -v name="$ASSET_NAME" \
+  '$2 == name || $2 == "*" name { print $1 }' "$SUMS_PATH")"
+[ -n "$EXPECTED_SUM" ] || die "no checksum for $ASSET_NAME in SHA256SUMS"
+
+ACTUAL_SUM="$(sha256 < "$DOWNLOAD_PATH" | awk '{ print $1 }')"
+[ "$ACTUAL_SUM" = "$EXPECTED_SUM" ] || die "checksum mismatch for $ASSET_NAME"
 
 tar -xzf "$DOWNLOAD_PATH" -C "$TMP_DIR"
 

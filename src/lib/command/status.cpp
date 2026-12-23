@@ -4,13 +4,7 @@
 #include "vcs/git_manager.hpp"
 
 int run_status(const StatusOptions &options) {
-    const auto trees = load_trees(
-        options.selector.config_file,
-        options.selector.find_paths,
-        options.selector.root_patterns,
-        options.selector.name_patterns,
-        options.selector.min_depth,
-        options.selector.max_depth);
+    const auto [trees, duplicates] = select_repos(options.selector);
 
     return run_repos(
         trees,
@@ -18,6 +12,7 @@ int run_status(const StatusOptions &options) {
             .jobs = options.jobs,
             .quiet = options.quiet,
             .success_message = "Status collected",
+            .errors = duplicates,
         },
         [&](RepoJob &job) {
             job.info("Collecting status");

@@ -21,9 +21,6 @@ std::string join(const Container &items, std::string_view separator) {
 }
 
 std::string
-replace_all(std::string str, std::string_view from, std::string_view to);
-
-std::string
 construct_repo_path(const std::string &root, const std::string &name);
 
 void write_file(const std::string &path, const std::string &content);

@@ -1,0 +1,12 @@
+trees:
+  - root: work
+    repos:
+      - name: app
+        remotes:
+          - name: origin
+            url: https://example.com/app.git
+            pushurl: https://example.com/fork.git
+        branches:
+          - name: master
+            remote: origin
+            is_current: true

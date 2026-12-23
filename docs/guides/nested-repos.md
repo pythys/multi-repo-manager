@@ -84,15 +84,27 @@ repositories, regardless of how many folders separate them.
 The same depth filters apply to repositories loaded from `mrm.yml`. Enclosing
 repositories are inferred from repository name prefixes within each tree.
 
+## overlapping paths
+
+`mrm find . r --save` lists each repository once, under the deepest given path
+that contains it: a repository in `r` belongs to the tree `r`, not to `.`.
+`mrm diff` follows the same rule, so it prints nothing right after such a save.
+
+Do not declare one directory in two trees by hand. Every command that
+reads the config
+[fails the second declaration](../usage.md#directories-declared-twice).
+
 ## sync order
 
 `mrm sync` finishes a parent before it starts the parent's children, so a child
 is never cloned into a directory its parent still has to create. Parents are
-found by path, so this also holds when parent and child are in different trees.
-When a parent fails, its children are still synced. The exception is a child
-that is not on disk while its parent is not either: it is not cloned and is
-reported as ``Skipped: parent `<name>` could not be cloned``; fix the parent and
-sync again.
+found by directory, however its path is spelled, so this also holds when parent
+and child are in different trees. When a parent fails, its children are still
+synced. The exception is a child that is not on disk while its parent is not
+either: it is not cloned and is reported as
+``Skipped: parent `<name>` could not be cloned``; fix the parent and sync again.
+The same happens when `--root` excludes the tree of a parent that is not on
+disk: sync that tree first, or both together.
 
 ## pruning
 
@@ -100,18 +112,20 @@ sync again.
 undeclared repository that contains a declared one, such as `app` when only
 `app/plugins/auth` is declared, is kept with a warning. So is one that contains
 the config file or the history of a declared repository. Other undeclared
-repositories inside it are still deleted.
+repositories inside it are still deleted. Nothing is deleted while a declared
+repository cannot be opened.
 
 ## operating safely
 
 - Use `mrm status` to verify each nested repo is clean.
-- Use `--root` patterns to isolate a subtree when needed.
+- Use `--name` patterns to isolate a subtree when needed. `--root` selects whole
+  trees, and is the only filter of `sync`.
 - Avoid aggressive pruning unless your config is fully accurate. Run
   `mrm sync --prune --dry-run` first to see what would be deleted.
 
 Example: target just the plugins subtree
 
 ```sh
-mrm status --root "work*"
-mrm update --root "work*"
+mrm status --name "app/plugins/*"
+mrm update --name "app/plugins/*"
 ```

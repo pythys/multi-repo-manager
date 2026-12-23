@@ -140,13 +140,13 @@ TEST_F(RelativeRootTests, RemoteConfigsResolveFromTheCurrentDirectory) {
     create_repo("repos/app");
     GitManager::init("infra", "master");
     install_scenario("config", "local_repo.yml", "infra/configs");
-    GitManager::commit("infra", "add config");
+    test_utils::commit("infra", "add config");
     const auto [result, output] = test_utils::run_cli({
         "mrm",
         "exec",
         "--quiet",
         "--config",
-        absolute("infra") + "//configs/local_repo.yml",
+        test_utils::file_url("infra") + "//configs/local_repo.yml",
         "--command",
         "echo {path}",
     });

@@ -7,6 +7,7 @@
 #include <string>
 
 enum class OutputMode : std::uint8_t { TUI, TEXT };
+enum class OutputStyle : std::uint8_t { FULL, QUIET };
 
 std::optional<std::string> get_env(const char *name);
 std::optional<std::filesystem::path> get_home_directory();

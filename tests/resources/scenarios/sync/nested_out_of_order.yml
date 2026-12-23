@@ -1,0 +1,67 @@
+trees:
+  - root: work
+    repos:
+      - name: app/plugins/auth
+        remotes:
+          - name: origin
+            url: origin
+        branches: []
+      - name: app-old/lib
+        remotes:
+          - name: origin
+            url: origin
+        branches: []
+      - name: lib
+        remotes:
+          - name: origin
+            url: origin
+        branches: []
+      - name: app/plugins/auth/vendor/deep
+        remotes:
+          - name: origin
+            url: origin
+        branches: []
+      - name: app
+        remotes:
+          - name: origin
+            url: origin
+        branches: []
+      - name: .
+        remotes:
+          - name: origin
+            url: origin
+        branches: []
+      - name: app-old
+        remotes:
+          - name: origin
+            url: origin
+        branches: []
+  - root: work/lib/vendor
+    repos:
+      - name: json/parser
+        remotes:
+          - name: origin
+            url: origin
+        branches: []
+      - name: json
+        remotes:
+          - name: origin
+            url: origin
+        branches: []
+  - root: other
+    repos:
+      - name: tool/addon
+        remotes:
+          - name: origin
+            url: origin
+        branches: []
+      - name: deep/down/repo
+        remotes:
+          - name: origin
+            url: origin
+        branches: []
+      - name: tool
+        remotes:
+          - name: origin
+            url: origin
+        branches: []

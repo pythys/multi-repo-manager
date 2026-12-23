@@ -20,13 +20,13 @@ git clone https://github.com/sharkdp/fd r/fd
 git clone https://github.com/BurntSushi/ripgrep r/ripgrep
 ```
 
-## 3. discover and track repos
+## 3. discover repos
 
 ```sh
 mrm find r --save
 ```
 
-This scans `r/` and updates `mrm.yml`.
+This scans `r/` and writes the repos it finds to `mrm.yml`.
 
 ## 4. commit the config
 
@@ -54,4 +54,4 @@ git commit -m "Add cli repo"
 ```
 
 Regenerate the config whenever you add, remove, or move repos, change remotes,
-or change tracked branches.
+or change tracked branches: the local branches with an upstream.

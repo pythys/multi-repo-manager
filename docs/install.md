@@ -6,6 +6,16 @@
 curl -fsSL https://github.com/pythys/multi-repo-manager/raw/master/scripts/install.sh | sh -s -- --version 0.1.0
 ```
 
+The version works with or without a leading `v`. The installer needs `curl` or
+`wget`, and `sha256sum` or `shasum`. It checks the download against the
+`SHA256SUMS` file of the release, and installs nothing when the checksum is
+missing or does not match.
+
+Releases hold binaries for Linux (amd64, arm64) and macOS (arm64). The macOS
+binaries are built on macOS 15 and may not run on older versions.
+
+Windows is not built or supported yet.
+
 The installer prints a copy-pastable command to add the install directory to
 your PATH.
 

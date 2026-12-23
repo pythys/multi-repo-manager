@@ -26,38 +26,22 @@ case "$INPUT_VERSION" in
     *) VERSION="$INPUT_VERSION" ;;
 esac
 
-case "$VERSION" in
-    *[!0-9.]*|'')
-        die "invalid version: $INPUT_VERSION"
-        ;;
-esac
+expr "x$VERSION" : 'x[0-9]\{1,\}\.[0-9]\{1,\}\.[0-9]\{1,\}$' >/dev/null ||
+    die "invalid version: $INPUT_VERSION"
 
-ROOT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+ROOT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
 
-write_version_file() {
-    printf '%s\n' "$VERSION" > "$ROOT_DIR/VERSION"
+update_install_command() {
+    tmp_path="$1.tmp"
+    awk -v version="$VERSION" \
+        '/install\.sh/ { gsub(/--version[[:space:]]+[^[:space:]]+/, "--version " version) } { print }' \
+        "$1" > "$tmp_path"
+    mv "$tmp_path" "$1"
 }
 
-update_with_awk() {
-    file_path="$1"
-    awk_program="$2"
-    tmp_path="${file_path}.tmp"
-    awk -v version="$VERSION" "$awk_program" "$file_path" > "$tmp_path"
-    mv "$tmp_path" "$file_path"
-}
-
-write_version_file
-
-update_with_awk "$ROOT_DIR/conanfile.py" \
-    '{ if ($0 ~ /version[[:space:]]*=/) { sub(/version[[:space:]]*=[[:space:]]*"[^"]+"/, "version = \"" version "\"") } print }'
-
-update_with_awk "$ROOT_DIR/mkdocs.yml" \
-    '{ if ($0 ~ /^[[:space:]]*version:/) { sub(/:.*/, ": " version) } print }'
-
-update_with_awk "$ROOT_DIR/docs/install.md" \
-  '{ if ($0 ~ /install.sh/ && $0 ~ /--version/) { gsub(/--version[[:space:]]+[^[:space:]]+/, "--version " version) } print }'
-
-update_with_awk "$ROOT_DIR/README.md" \
-  '{ if ($0 ~ /install.sh/ && $0 ~ /--version/) { gsub(/--version[[:space:]]+[^[:space:]]+/, "--version " version) } print }'
+printf '%s\n' "$VERSION" > "$ROOT_DIR/VERSION"
+update_install_command "$ROOT_DIR/README.md"
+update_install_command "$ROOT_DIR/docs/install.md"
+sed 's|docs/||g' "$ROOT_DIR/README.md" > "$ROOT_DIR/docs/index.md"
 
 printf '%s\n' "Updated version to $VERSION"

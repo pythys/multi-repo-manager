@@ -2,6 +2,7 @@
 #define SRC_LIB_COMMAND_SYNC_PLAN_HPP_
 
 #include "core/tree.hpp"
+#include "persistence/duplicates.hpp"
 #include "util/command_options.hpp"
 #include <cstddef>
 #include <cstdint>
@@ -20,11 +21,15 @@ struct HeldPath {
     std::string label;
     std::string path;
     std::vector<std::string> depends_on;
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    std::string error = {};
 };
 
 struct FoundRepo {
     std::string label;
     std::string path;
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    std::vector<std::string> inside = {};
 };
 
 struct SyncObservation {
@@ -33,6 +38,9 @@ struct SyncObservation {
     std::map<std::string, RepoState> repos_on_disk;
     std::vector<HeldPath> held;
     std::vector<FoundRepo> found;
+    RepoErrors duplicates;
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    std::map<std::string, std::string> missing_out_of_scope = {};
 };
 
 enum class SyncStep : std::uint8_t {
@@ -61,11 +69,19 @@ struct RepoPlan {
     std::vector<std::string> errors;
 };
 
+using Holders = std::map<std::string, std::string>;
+
 struct SyncPlan {
     std::vector<RepoPlan> repos;
     std::vector<FoundRepo> pruned;
     std::vector<std::string> kept;
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    std::vector<std::string> prune_errors = {};
+    Holders holders;
 };
+
+std::string
+kept_message(const std::string &repo_label, const std::string &holder_label);
 
 std::string skipped_message(const std::string &parent);
 

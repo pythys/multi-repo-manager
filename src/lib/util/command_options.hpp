@@ -6,7 +6,7 @@
 #include <vector>
 
 struct RepositorySelector {
-    std::string config_file;
+    std::string config_file{DEFAULT_CONFIG_FILE};
     std::vector<std::string> find_paths;
     std::vector<std::string> root_patterns;
     std::vector<std::string> name_patterns;
@@ -24,7 +24,6 @@ struct StatusOptions {
 struct UpdateOptions {
     RepositorySelector selector;
     int jobs = 0;
-    int timeout_seconds = DEFAULT_TIMEOUT;
     bool quiet = false;
 };
 
@@ -42,19 +41,17 @@ struct RemoteSyncOptions {
     std::vector<std::string> branches;
     bool dry_run = false;
     int jobs = 0;
-    int timeout_seconds = DEFAULT_TIMEOUT;
     bool quiet = false;
 };
 
 struct SyncOptions {
-    std::string config_file;
+    std::string config_file{DEFAULT_CONFIG_FILE};
     std::vector<std::string> root_patterns;
     bool prune_remotes = false;
     bool prune_branches = false;
     bool prune_repos = false;
     bool dry_run = false;
     int jobs = 0;
-    int timeout_seconds = DEFAULT_TIMEOUT;
     bool quiet = false;
 };
 
@@ -65,13 +62,13 @@ struct ListOptions {
 };
 
 struct DiffOptions {
-    std::string config_file;
+    std::string config_file{DEFAULT_CONFIG_FILE};
     int min_depth = 0;
     int max_depth = UNLIMITED_DEPTH;
 };
 
 struct InitOptions {
-    std::string repos_path;
+    std::string repos_path = "r";
 };
 
 #endif // SRC_LIB_UTIL_COMMAND_OPTIONS_HPP_

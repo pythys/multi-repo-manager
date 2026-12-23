@@ -3,6 +3,7 @@
 
 #include "core/tracker.hpp"
 #include "core/tree.hpp"
+#include "persistence/duplicates.hpp"
 #include <cstddef>
 #include <functional>
 #include <memory>
@@ -48,6 +49,8 @@ struct RepoRunOptions {
     std::string success_message;
     // NOLINTNEXTLINE(readability-redundant-member-init)
     std::vector<std::optional<std::size_t>> parents = {};
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    RepoErrors errors = {};
 };
 
 int run_repos(

@@ -1,7 +1,9 @@
 #include "command/diff.hpp"
 #include "persistence/config.hpp"
 #include "persistence/discovery.hpp"
+#include "persistence/duplicates.hpp"
 #include "presentation/config_diff.hpp"
+#include "util/directory_identity.hpp"
 #include "util/runtime.hpp"
 #include <filesystem>
 #include <iostream>
@@ -19,14 +21,16 @@ std::string patch_path(const std::string &config_path) {
 
 int run_diff(const DiffOptions &options) {
     const ConfigDocument config = load_config_strict(options.config_file);
-    std::vector<Tree> trees = config.trees;
-    for (auto &tree : trees) {
-        tree.repos = find_repos_strict(
-            tree.path,
-            tree.repos,
-            options.min_depth,
-            options.max_depth);
-    }
+    DirectoryIdentities identities;
+    require_no_errors(find_duplicates(config.trees, identities));
+    const auto trees =
+        list_directories_once(config.trees, [&](const Tree &tree) {
+            return find_repos_strict(
+                tree.path,
+                tree.repos,
+                options.min_depth,
+                options.max_depth);
+        });
     std::cout << render_config_diff(
         patch_path(config.path),
         config.text,

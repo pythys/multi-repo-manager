@@ -1,0 +1,14 @@
+trees:
+  - root: work
+    repos:
+      - name: app
+        remotes: []
+        branches: []
+  - root: alias
+    repos:
+      - name: app
+        remotes: []
+        branches: []
+      - name: tool
+        remotes: []
+        branches: []

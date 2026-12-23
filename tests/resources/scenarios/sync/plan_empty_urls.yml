@@ -1,0 +1,15 @@
+trees:
+  - root: work
+    repos:
+      - name: app
+        remotes:
+          - name: origin
+            url: ""
+        branches: []
+      - name: tool
+        remotes:
+          - name: origin
+            url: tool-url
+          - name: fork
+            url: ""
+        branches: []

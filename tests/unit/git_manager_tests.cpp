@@ -1,15 +1,18 @@
 #include "test_utils.hpp"
-#include "util/constants.hpp"
+#include "util/cancellation.hpp"
 #include "vcs/git_guard.hpp"
 #include "vcs/git_manager.hpp"
 #include <filesystem>
 #include <functional>
 #include <gtest/gtest.h>
+#include <map>
 #include <ostream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 namespace fs = std::filesystem;
+using test_utils::append_to_config;
 using test_utils::commit_files;
 using test_utils::create_repo;
 using test_utils::read_file;
@@ -17,24 +20,6 @@ using test_utils::TempDir;
 using test_utils::write_file;
 
 const GitGuard git_guard;
-
-TEST(GitManagerTimeoutTests, DefaultTimeoutConstantIsCorrect) {
-    EXPECT_EQ(300, DEFAULT_TIMEOUT);
-}
-
-TEST(GitManagerTimeoutTests, CloneSucceedsAcrossTimeoutSettings) {
-    const TempDir temp;
-    const fs::path source = temp.path() / "source";
-    create_repo(source, {{"file.txt", "hi\n"}});
-
-    for (const int timeout : {0, 120, DEFAULT_TIMEOUT}) {
-        const fs::path clone =
-            temp.path() / ("clone-" + std::to_string(timeout));
-        EXPECT_NO_THROW(
-            GitManager::clone(source.string(), clone.string(), timeout));
-        EXPECT_TRUE(fs::exists(clone / "file.txt"));
-    }
-}
 
 TEST(GitManagerLocalTests, CommitProducesCloneableHistory) {
     TempDir temp;
@@ -64,7 +49,7 @@ TEST(GitManagerLocalTests, CreateBranchAtHead) {
     create_repo(repo, {{"file.txt", "hello\n"}});
 
     EXPECT_FALSE(GitManager::branch_exists(repo.string(), "feature"));
-    GitManager::create_branch(repo.string(), "feature");
+    test_utils::create_branch(repo.string(), "feature");
     EXPECT_TRUE(GitManager::branch_exists(repo.string(), "feature"));
 }
 
@@ -72,15 +57,10 @@ TEST(GitManagerLocalTests, CreateBranchIsCheckoutableViaClone) {
     TempDir temp;
     const fs::path repo = temp.path() / "src";
     create_repo(repo, {{"file.txt", "hello\n"}});
-    GitManager::create_branch(repo.string(), "feature");
+    test_utils::create_branch(repo.string(), "feature");
 
     const fs::path clone = temp.path() / "clone";
-    GitManager::clone(
-        repo.string(),
-        clone.string(),
-        DEFAULT_TIMEOUT,
-        0,
-        "feature");
+    GitManager::clone(repo.string(), clone.string(), 0, "feature");
     EXPECT_TRUE(fs::exists(clone / "file.txt"));
 }
 
@@ -88,7 +68,7 @@ TEST(GitManagerLocalTests, GetBranchesReturnsDeterministicSortedOrder) {
     TempDir temp;
     const fs::path source = temp.path() / "source";
     create_repo(source, {{"file.txt", "hello\n"}});
-    GitManager::create_branch(source.string(), "agentic");
+    test_utils::create_branch(source.string(), "agentic");
 
     const fs::path clone = temp.path() / "clone";
     GitManager::clone(source.string(), clone.string());
@@ -109,7 +89,7 @@ TEST(GitManagerLocalTests, RemoveBranchKeepsOnlyTheCheckedOutBranch) {
     TempDir temp;
     const std::string repo = (temp.path() / "repo").string();
     create_repo(repo);
-    GitManager::create_branch(repo, "same-commit");
+    test_utils::create_branch(repo, "same-commit");
 
     const auto branches = GitManager::get_local_branches(repo);
     ASSERT_EQ(2, branches.size());
@@ -139,6 +119,105 @@ TEST(GitManagerLocalTests, GetRemotesReturnsDeterministicSortedOrder) {
     EXPECT_EQ("upstream", remotes[1].name);
 }
 
+TEST(GitManagerLocalTests, GetRemotesReturnsUrlsAsConfigured) {
+    TempDir temp;
+    const std::string repo = (temp.path() / "src").string();
+    GitManager::init(repo, "master");
+    GitManager::add_remote(repo, Remote{.name = "origin", .url = "short:app"});
+    append_to_config(
+        repo,
+        "[remote \"mirror\"]\n\tpushurl = short:mirror\n"
+        "[url \"https://token@example.com/\"]\n\tinsteadOf = short:\n");
+
+    const std::vector<Remote> remotes = GitManager::get_remotes(repo);
+    ASSERT_EQ(2, remotes.size());
+    EXPECT_EQ("mirror", remotes[0].name);
+    EXPECT_EQ("", remotes[0].url);
+    EXPECT_EQ("origin", remotes[1].name);
+    EXPECT_EQ("short:app", remotes[1].url);
+}
+
+TEST(GitManagerLocalTests, UnreadableFilesAreNotTakenForMissingOnes) {
+    TempDir temp;
+    const std::string repo = (temp.path() / "src").string();
+    create_repo(repo);
+    const fs::path alternates =
+        temp.path() / "src/.git/objects/info/alternates";
+    fs::create_directories(alternates.parent_path());
+    write_file(alternates, "../../../lender/.git/objects\n");
+    const test_utils::RestrictedPath config(
+        temp.path() / "src/.git/config",
+        fs::perms::none);
+    const test_utils::RestrictedPath lender(alternates, fs::perms::none);
+    if (!config.effective()) {
+        GTEST_SKIP() << "Permissions are not enforced";
+    }
+
+    EXPECT_THROW(GitManager::get_remotes(repo), std::runtime_error);
+    EXPECT_THROW(GitManager::get_history_paths(repo), std::runtime_error);
+}
+
+TEST(GitManagerLocalTests, OnlyADirectoryWithoutGitMetadataIsNotARepo) {
+    TempDir temp;
+    const auto is_repo = [&](const std::string &name) {
+        return GitManager::is_repo((temp.path() / name).string());
+    };
+    create_repo(temp.path() / "repo");
+    fs::create_directories(temp.path() / "empty/.git");
+    write_file(temp.path() / "file", "");
+    EXPECT_TRUE(is_repo("repo"));
+    for (const char *name : {"missing/deep", "empty", "file", "file/below"}) {
+        EXPECT_FALSE(is_repo(name)) << name;
+    }
+
+    create_repo(temp.path() / "corrupt");
+    append_to_config(temp.path() / "corrupt", "[broken\n");
+    fs::create_directories(temp.path() / "unrecognised/.git/objects");
+    fs::create_directories(temp.path() / "bare/objects");
+    fs::create_directory(temp.path() / "bare/refs");
+    fs::create_directory(temp.path() / "unlinked");
+    write_file(temp.path() / "unlinked/.git", "gitdir: ../missing\n");
+    fs::create_directory_symlink("missing", temp.path() / "unmounted");
+    for (const auto &[name, reason] : std::map<std::string, std::string>{
+             {"corrupt", "failed to parse config file"},
+             {"bare", "could not find repository"},
+             {"unrecognised", "could not find repository"},
+             {"unlinked", "failed to resolve path"},
+             {"unmounted", "failed to resolve path"},
+             {"unmounted/app", "failed to resolve path"},
+         }) {
+        try {
+            is_repo(name);
+            ADD_FAILURE() << name;
+        } catch (const std::runtime_error &e) {
+            EXPECT_TRUE(test_utils::contains(e.what(), reason)) << e.what();
+        }
+    }
+}
+
+TEST(GitManagerLocalTests, ACancelledRunTransfersNothing) {
+    const TempDir temp;
+    const std::string origin = (temp.path() / "origin").string();
+    const std::string repo = (temp.path() / "repo").string();
+    const std::string clone = (temp.path() / "clone").string();
+    create_repo(origin);
+    GitManager::clone(origin, repo);
+    commit_files(origin, {{"new.txt", "new\n"}});
+    const auto before = test_utils::snapshot_repo(repo);
+
+    const test_utils::CancelledRun cancelled;
+    EXPECT_THROW(GitManager::clone(origin, clone), Cancelled);
+    EXPECT_THROW(GitManager::fetch_branch(repo, "origin", "master"), Cancelled);
+    EXPECT_THROW(GitManager::fast_forward(repo), Cancelled);
+    EXPECT_THROW(
+        GitManager::push(repo, "origin", "refs/heads/master", "new"),
+        Cancelled);
+
+    EXPECT_FALSE(fs::exists(clone));
+    EXPECT_EQ(before, test_utils::snapshot_repo(repo));
+    EXPECT_FALSE(GitManager::branch_exists(origin, "new"));
+}
+
 TEST(GitManagerLocalTests, FetchBranchReportsWhatTheRemoteAdvertises) {
     TempDir temp;
     const std::string source = (temp.path() / "source").string();
@@ -147,7 +226,7 @@ TEST(GitManagerLocalTests, FetchBranchReportsWhatTheRemoteAdvertises) {
     for (const auto &repo : {source, rewritten}) {
         create_repo(repo, {{"file.txt", repo}});
     }
-    GitManager::create_branch(source, "feature");
+    test_utils::create_branch(source, "feature");
     GitManager::clone(source, clone);
     const auto tip = [](const std::string &repo) {
         return test_utils::read_file(fs::path(repo) / ".git/refs/heads/master");
@@ -161,7 +240,7 @@ TEST(GitManagerLocalTests, FetchBranchReportsWhatTheRemoteAdvertises) {
     };
 
     EXPECT_EQ(tip(source), fetch("feature") + "\n");
-    GitManager::commit(source, "move master past feature");
+    test_utils::commit(source, "move master past feature");
     GitManager::remove_branch(
         source,
         Branch{.name = "feature", .remote = "", .is_current = false});
@@ -185,7 +264,7 @@ struct SwitchBranchTests : public ::testing::Test {
     SwitchBranchTests() {
         GitManager::init(app.string(), "dev");
         commit_files(app, {{"file.txt", "base\n"}, {"kept.txt", "base\n"}});
-        GitManager::create_branch(app.string(), "master");
+        test_utils::create_branch(app.string(), "master");
         commit_files(
             app,
             {{"file.txt", "incoming\n"}, {"new/added.txt", "incoming\n"}});
@@ -315,7 +394,7 @@ TEST_F(SwitchBranchTests, LeavesDetachedCommitsThatAnyRefContains) {
 TEST_F(SwitchBranchTests, ReplacesOnlyEmptySubmoduleDirectories) {
     const fs::path lib = app / "lib";
     create_repo(lib);
-    GitManager::commit(app.string(), "add submodule");
+    test_utils::commit(app.string(), "add submodule");
     fs::rename(lib, temp.path() / "lib");
     fs::create_directory(lib);
     switch_to_dev();
@@ -335,14 +414,4 @@ TEST_F(SwitchBranchTests, FillsAnEmptyWorktree) {
     switch_to_dev();
     EXPECT_FALSE(GitManager::get_status(app.string()).has_changes);
     EXPECT_EQ("base\n", read_file(app / "kept.txt"));
-}
-
-TEST(GitManagerNetworkTests, CloneFromGitHubOverHttps) {
-    TempDir temp;
-    const fs::path clone = temp.path() / "hello";
-    EXPECT_NO_THROW(
-        GitManager::clone(
-            "https://github.com/octocat/Hello-World",
-            clone.string()));
-    EXPECT_TRUE(fs::exists(clone / "README"));
 }

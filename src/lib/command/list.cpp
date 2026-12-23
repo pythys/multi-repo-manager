@@ -1,12 +1,11 @@
 #include "command/list.hpp"
-#include "core/tracker.hpp"
 #include "core/tree.hpp"
 #include "persistence/config.hpp"
-#include "presentation/output_view.hpp"
-#include "presentation/tracked_operation.hpp"
+#include "persistence/duplicates.hpp"
+#include "presentation/report.hpp"
+#include "util/runtime.hpp"
 #include <algorithm>
 #include <iostream>
-#include <string>
 #include <vector>
 
 namespace {
@@ -18,13 +17,8 @@ bool all_repos_empty(const std::vector<Tree> &trees) {
 } // namespace
 
 int run_list(const ListOptions &options) {
-    const auto config = load_trees(
-        options.selector.config_file,
-        options.selector.find_paths,
-        options.selector.root_patterns,
-        options.selector.name_patterns,
-        options.selector.min_depth,
-        options.selector.max_depth);
+    const auto [config, duplicates] = select_repos(options.selector);
+    require_no_errors(duplicates);
 
     if (config.empty() || all_repos_empty(config)) {
         if (options.summary_mode) {
@@ -35,17 +29,11 @@ int run_list(const ListOptions &options) {
         return 0;
     }
 
-    const DisplayFormat format =
-        options.summary_mode ? DisplayFormat::SUMMARY : DisplayFormat::TABLE;
-
-    TrackedOperation op(config, format, options.quiet);
-    auto &tracker = op.tracker();
-
-    for (const auto &tree : config) {
-        for (const auto &repo : tree.repos) {
-            tracker.set_phase(tree.root, repo.name, RepoPhase::SUCCEEDED, "");
-        }
-    }
+    print_list_report(
+        config,
+        options.summary_mode ? ListFormat::SUMMARY : ListFormat::TABLE,
+        detect_output_mode(),
+        options.quiet ? OutputStyle::QUIET : OutputStyle::FULL);
 
     return 0;
 }

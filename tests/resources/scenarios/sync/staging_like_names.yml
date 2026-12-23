@@ -1,0 +1,11 @@
+trees:
+  - root: work
+    repos:
+      - name: app
+        remotes:
+          - name: origin
+            url: origin
+      - name: app.mrm-clone
+        remotes:
+          - name: origin
+            url: origin

@@ -1,0 +1,13 @@
+---
+trees:
+  - root: bare
+  - root: work
+    repos:
+      - name: app
+        remotes: []
+      - name: "null"
+        remotes:
+          - name: origin
+            url: ""
+        branches: []
+...

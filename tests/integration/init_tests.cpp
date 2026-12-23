@@ -1,62 +1,84 @@
-#include "command/init.hpp"
 #include "test_utils.hpp"
 #include "vcs/git_guard.hpp"
 #include <filesystem>
-#include <fstream>
 #include <gtest/gtest.h>
 #include <string>
+#include <vector>
 
+namespace {
 namespace fs = std::filesystem;
-const GitGuard git_guard;
-
 using test_utils::contains;
 using test_utils::read_file;
-using test_utils::ScopedTempCwd;
+using test_utils::run_cli;
 
-TEST(InitTests, CreatesBasicWorkspaceStructure) {
-    ScopedTempCwd scratch("mrm-init-tests");
+const GitGuard git_guard;
 
-    InitOptions options;
-    options.repos_path = "repos";
+class InitTests : public testing::Test {
+  private:
+    test_utils::ScopedTempCwd scratch_{"mrm-init"};
+};
+} // namespace
 
-    ASSERT_EQ(0, run_init(options));
+TEST_F(InitTests, CreatesAWorkspaceThatIsReadyToUse) {
+    const auto [exit_code, output] = run_cli({"mrm", "init"});
 
-    EXPECT_TRUE(fs::exists("README.md"));
-    EXPECT_TRUE(fs::exists("mrm.yml"));
-    EXPECT_TRUE(fs::exists(".gitignore"));
-    EXPECT_TRUE(fs::exists(".git"));
-    EXPECT_TRUE(fs::is_directory("repos"));
+    ASSERT_EQ(0, exit_code);
+    EXPECT_TRUE(output.starts_with(
+        "Initialized mrm workspace in " + fs::current_path().string() + "\n"))
+        << output;
+    EXPECT_TRUE(fs::is_directory("r"));
+    EXPECT_EQ("ref: refs/heads/master\n", read_file(".git/HEAD"));
+    EXPECT_EQ("No repositories found.\n", run_cli({"mrm", "list"}).output);
+
+    test_utils::create_repo("r/app", {{"file.txt", "content\n"}});
+    EXPECT_EQ(
+        (std::vector<std::string>{
+            "New file: .gitignore",
+            "New file: README.md",
+            "New file: mrm.yml",
+        }),
+        GitManager::get_status(".").messages);
 }
 
-TEST(InitTests, CustomReposPathSubstitutedInAllFiles) {
-    ScopedTempCwd scratch("mrm-init-tests");
-
-    InitOptions options;
-    options.repos_path = "custom-repos";
-
-    ASSERT_EQ(0, run_init(options));
+TEST_F(InitTests, CustomReposPathIsUsedInAllFiles) {
+    ASSERT_EQ(
+        0,
+        run_cli({"mrm", "init", "--repos-path", "custom-repos"}).exit_code);
 
     EXPECT_TRUE(fs::is_directory("custom-repos"));
-
-    const std::string readme = read_file("README.md");
-    EXPECT_TRUE(contains(readme, "custom-repos"));
-
-    const std::string config = read_file("mrm.yml");
-    EXPECT_TRUE(contains(config, "custom-repos"));
-
-    const std::string gitignore = read_file(".gitignore");
-    EXPECT_TRUE(contains(gitignore, "custom-repos/"));
+    EXPECT_FALSE(fs::exists("r"));
+    for (const char *file : {"README.md", "mrm.yml"}) {
+        const std::string content = read_file(file);
+        EXPECT_TRUE(contains(content, "mrm find custom-repos --save")) << file;
+        EXPECT_FALSE(contains(content, "{repos_path}")) << file;
+    }
+    EXPECT_EQ("# mrm repositories\ncustom-repos/\n", read_file(".gitignore"));
 }
 
-TEST(InitTests, FailsIfDirectoryNotEmpty) {
-    ScopedTempCwd scratch("mrm-init-tests");
+TEST_F(InitTests, AnySpellingOfTheReposPathIsIgnoredByGit) {
+    for (const std::string path : {"repos/", "./repos", "repos//"}) {
+        const test_utils::ScopedTempCwd workspace("mrm-init");
+        const auto [exit_code, output] =
+            run_cli({"mrm", "init", "--repos-path", path});
 
-    std::ofstream existing("some_file.txt");
-    existing << "content\n";
-    existing.close();
+        ASSERT_EQ(0, exit_code) << path;
+        EXPECT_FALSE(contains(output, "repos//")) << path;
+        EXPECT_EQ("# mrm repositories\nrepos/\n", read_file(".gitignore"));
+    }
+}
 
-    InitOptions options;
-    options.repos_path = "repos";
+TEST_F(InitTests, ADirectoryThatIsNotEmptyIsLeftAlone) {
+    for (const char *file : {".hidden", "README.md"}) {
+        test_utils::write_file(file, "mine\n");
 
-    EXPECT_EQ(1, run_init(options));
+        test_utils::StderrCapture errors;
+        const auto [exit_code, output] = run_cli({"mrm", "init"});
+
+        EXPECT_EQ(1, exit_code);
+        EXPECT_EQ("", output);
+        EXPECT_TRUE(contains(errors.finish(), "Directory is not empty"));
+        EXPECT_EQ("mine\n", read_file(file));
+        fs::remove(file);
+        EXPECT_TRUE(fs::is_empty(".")) << file;
+    }
 }

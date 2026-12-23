@@ -1,8 +1,11 @@
 #include "command/init.hpp"
+#include "persistence/discovery.hpp"
+#include "util/cancellation.hpp"
+#include "util/common.hpp"
 #include "vcs/git_manager.hpp"
-#include <algorithm>
+#include <boost/algorithm/string/replace.hpp>
+#include <exception>
 #include <filesystem>
-#include <fstream>
 #include <iostream>
 #include <string>
 #include <string_view>
@@ -12,7 +15,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-constexpr std::string_view kReadmeTemplate = R"(# mrm workspace
+constexpr std::string_view README_TEMPLATE = R"(# mrm workspace
 
 This is an mrm (multi-repo-manager) workspace for managing multiple repositories
 as one using a YAML configuration file.
@@ -35,7 +38,7 @@ git clone <url> {repos_path}/<name>
 git clone <url> {repos_path}/<name>
 ```
 
-### 2. discover and track
+### 2. discover repositories
 
 ```sh
 mrm find {repos_path} --save
@@ -80,7 +83,7 @@ mrm sync
 For more information, visit: https://github.com/pythys/multi-repo-manager
 )";
 
-constexpr std::string_view kConfigTemplate = R"(# This is your mrm config file
+constexpr std::string_view CONFIG_TEMPLATE = R"(# This is your mrm config file
 # Use 'mrm find <path> --save' to populate it with your repositories
 # Example: mrm find {repos_path} --save
 # See: https://github.com/pythys/multi-repo-manager for documentation
@@ -88,35 +91,18 @@ trees: []
 )";
 
 std::string
-substitute_repos_path(std::string_view tmpl, const std::string &repos_path) {
-    std::string result(tmpl);
-    const std::string placeholder = "{repos_path}";
-    std::size_t pos = 0;
-    while ((pos = result.find(placeholder, pos)) != std::string::npos) {
-        result.replace(pos, placeholder.length(), repos_path);
-        pos += repos_path.length();
-    }
-    return result;
-}
-
-void create_gitignore_with_repos(const std::string &repos_path) {
-    std::ofstream file(".gitignore");
-    if (!file.is_open()) {
-        throw std::runtime_error("Failed to create .gitignore");
-    }
-
-    file << "# mrm repositories\n" << repos_path << "/\n";
-    if (file.fail()) {
-        throw std::runtime_error("Failed to write to .gitignore");
-    }
-    file.close();
+substitute_repos_path(std::string_view text, const std::string &repos_path) {
+    return boost::algorithm::replace_all_copy(
+        std::string(text),
+        "{repos_path}",
+        repos_path);
 }
 
 } // namespace
 
 int run_init(const InitOptions &options) {
     try {
-        const std::string &repos_path = options.repos_path;
+        const std::string repos_path = normalize_path(options.repos_path);
 
         std::error_code ec;
         if (!fs::is_empty(".", ec)) {
@@ -137,35 +123,13 @@ int run_init(const InitOptions &options) {
             return 1;
         }
 
-        const std::string readme_content =
-            substitute_repos_path(kReadmeTemplate, repos_path);
-        std::ofstream readme_file("README.md");
-        if (!readme_file.is_open()) {
-            std::cerr << "Error: Failed to create README.md\n";
-            return 1;
-        }
-        readme_file << readme_content;
-        if (readme_file.fail()) {
-            std::cerr << "Error: Failed to write to README.md\n";
-            return 1;
-        }
-        readme_file.close();
-
-        const std::string config_content =
-            substitute_repos_path(kConfigTemplate, repos_path);
-        std::ofstream config_file("mrm.yml");
-        if (!config_file.is_open()) {
-            std::cerr << "Error: Failed to create mrm.yml\n";
-            return 1;
-        }
-        config_file << config_content;
-        if (config_file.fail()) {
-            std::cerr << "Error: Failed to write to mrm.yml\n";
-            return 1;
-        }
-        config_file.close();
-
-        create_gitignore_with_repos(repos_path);
+        write_file(
+            "README.md",
+            substitute_repos_path(README_TEMPLATE, repos_path));
+        write_file(
+            "mrm.yml",
+            substitute_repos_path(CONFIG_TEMPLATE, repos_path));
+        write_file(".gitignore", "# mrm repositories\n" + repos_path + "/\n");
 
         GitManager::init(".", "master");
 
@@ -194,6 +158,8 @@ int run_init(const InitOptions &options) {
 
         return 0;
 
+    } catch (const Cancelled &) {
+        throw;
     } catch (const std::exception &ex) {
         std::cerr << "Error: " << ex.what() << '\n';
         return 1;

@@ -3,13 +3,14 @@
 ## config strategy
 
 - Prefer regenerating `mrm.yml` with `mrm find` instead of hand-editing.
-- Regenerate when you add/remove repos, change remotes, move paths, or change
-    the tracked branch.
+- Regenerate when you add/remove repos, change remotes, move paths, switch to
+  another branch, or change tracked branches.
 - Run `mrm diff` to preview what regenerating would change.
-- Store `mrm.yml` in a dedicated manager repo so it can be versioned and shared.
+- Keep the workspace itself in git, as `mrm init` sets it up, so that `mrm.yml`
+  can be versioned and shared.
 - Keep roots relative: they resolve from the directory of `mrm.yml`, so commands
   work from any directory with `--config <path>/mrm.yml`.
-- Use a single config file per workspace unless teams need distinct scopes.
+- Use a single config file unless teams need distinct scopes.
 
 Example: adding a repo and regenerating
 

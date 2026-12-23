@@ -1,13 +1,18 @@
 #include "persistence/config.hpp"
+#include "core/nesting.hpp"
 #include "persistence/discovery.hpp"
+#include "persistence/duplicates.hpp"
+#include "util/cancellation.hpp"
 #include "util/constants.hpp"
+#include "util/signals_blocked.hpp"
+#include "util/unique_directory.hpp"
 #include "vcs/git_manager.hpp"
 #include <algorithm>
-#include <chrono>
+#include <cctype>
 #include <filesystem>
 #include <fstream>
-#include <iostream>
 #include <iterator>
+#include <map>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -20,69 +25,182 @@
 namespace {
 namespace fs = std::filesystem;
 
-Remote to_remote(const YAML::Node &node) {
-    return Remote{
-        .name = node["name"].as<std::string>(),
-        .url = node["url"].as<std::string>(),
-    };
+struct ItemKind {
+    std::string title;
+    std::string label_key;
+    std::set<std::string> keys;
+};
+
+[[noreturn]] void reject_key(
+    const std::string &problem,
+    const std::string &key,
+    const std::string &where) {
+    throw std::runtime_error(problem + " key '" + key + "' in " + where);
 }
 
-Branch to_branch(const YAML::Node &node) {
-    return Branch{
-        .name = node["name"].as<std::string>(),
-        .remote = node["remote"].as<std::string>(),
-        .is_current = node["is_current"].as<bool>(),
-    };
-}
-
-Repo to_repo(const YAML::Node &node) {
-    std::vector<Remote> remotes;
-    std::vector<Branch> branches;
-    const auto remote_node = node["remotes"];
-    const auto branch_node = node["branches"];
-    if (remote_node.IsDefined() && remote_node.IsSequence()) {
-        std::ranges::transform(
-            remote_node,
-            std::back_inserter(remotes),
-            to_remote);
-        if (branch_node.IsDefined() && branch_node.IsSequence()) {
-            std::ranges::transform(
-                branch_node,
-                std::back_inserter(branches),
-                to_branch);
-        }
-    } else {
-        std::cerr << "Warning: 'remotes' node is missing or not a sequence "
-                  << "for repo " << node["name"].as<std::string>("unknown")
-                  << '\n';
+void check_keys(
+    const YAML::Node &node,
+    const std::set<std::string> &known,
+    const std::string &where) {
+    if (!node.IsMap()) {
+        throw std::runtime_error(where + " is not a mapping");
     }
-    return Repo{
-        .name = node["name"].as<std::string>(),
-        .phase = RepoPhase::QUEUED,
-        .remotes = remotes,
-        .branches = branches,
-        .children = {},
-        .messages = {},
+    std::set<std::string> seen;
+    for (const auto &entry : node) {
+        const std::string &key = entry.first.Scalar();
+        if (!known.contains(key)) {
+            reject_key("Unknown", key, where);
+        }
+        if (!seen.insert(key).second) {
+            reject_key("Repeated", key, where);
+        }
+    }
+}
+
+template <typename T>
+T read_scalar(
+    const YAML::Node &node,
+    const std::string &key,
+    const std::string &where) {
+    const auto fail = [&](const std::string &problem) {
+        return std::runtime_error("'" + key + "' is " + problem + where);
+    };
+    const YAML::Node value = node[key];
+    if (!value.IsDefined()) {
+        throw fail("missing in ");
+    }
+    if (value.IsNull()) {
+        throw fail("null in ");
+    }
+    T result{};
+    if (!YAML::convert<T>::decode(value, result)) {
+        throw fail("invalid in ");
+    }
+    return result;
+}
+
+std::string label_item(
+    const YAML::Node &node,
+    const ItemKind &kind,
+    std::size_t position,
+    const std::string &parent) {
+    const YAML::Node label =
+        node.IsMap() ? node[kind.label_key] : YAML::Node(YAML::NodeType::Null);
+    const std::string name = label.IsDefined() && label.IsScalar()
+                                 ? "'" + label.Scalar() + "'"
+                                 : std::to_string(position);
+    return kind.title + " " + name + parent;
+}
+
+template <typename Convert>
+auto read_items(
+    const YAML::Node &nodes,
+    const ItemKind &kind,
+    const std::string &parent,
+    Convert convert) {
+    std::vector<decltype(convert(nodes, parent))> items;
+    for (const auto &node : nodes) {
+        const std::string where =
+            label_item(node, kind, items.size() + 1, parent);
+        check_keys(node, kind.keys, where);
+        items.push_back(convert(node, where));
+    }
+    return items;
+}
+
+template <typename Convert>
+auto read_unique_items(
+    const YAML::Node &nodes,
+    const ItemKind &kind,
+    const std::string &parent,
+    Convert convert) {
+    auto items = read_items(nodes, kind, parent, convert);
+    std::set<std::string> names;
+    for (const auto &item : items) {
+        if (!names.insert(item.name).second) {
+            throw std::runtime_error(
+                "Duplicate " + kind.title + " '" + item.name + "'" + parent);
+        }
+    }
+    return items;
+}
+
+void check_optional_sequence(
+    const YAML::Node &node,
+    const std::string &key,
+    const std::string &where) {
+    const YAML::Node value = node[key];
+    if (value.IsDefined() && !value.IsNull() && !value.IsSequence()) {
+        throw std::runtime_error("'" + key + "' is not a sequence in " + where);
+    }
+}
+
+Remote to_remote(const YAML::Node &node, const std::string &where) {
+    return Remote{
+        .name = read_scalar<std::string>(node, "name", where),
+        .url = read_scalar<std::string>(node, "url", where),
     };
 }
 
-Tree to_tree(const YAML::Node &node) {
-    std::vector<Repo> repos;
-    const YAML::Node repos_node = node["repos"];
-    std::ranges::transform(repos_node, std::back_inserter(repos), to_repo);
+Branch to_branch(const YAML::Node &node, const std::string &where) {
+    return Branch{
+        .name = read_scalar<std::string>(node, "name", where),
+        .remote = read_scalar<std::string>(node, "remote", where),
+        .is_current = read_scalar<bool>(node, "is_current", where),
+    };
+}
+
+Repo to_repo(const YAML::Node &node, const std::string &where) {
+    const ItemKind remote{
+        .title = "remote",
+        .label_key = "name",
+        .keys = {"name", "url"},
+    };
+    const ItemKind branch{
+        .title = "branch",
+        .label_key = "name",
+        .keys = {"name", "remote", "is_current"},
+    };
+    const auto name = read_scalar<std::string>(node, "name", where);
+    const YAML::Node remotes = node["remotes"];
+    if (!remotes.IsDefined()) {
+        throw std::runtime_error("'remotes' is missing in " + where);
+    }
+    if (!remotes.IsSequence()) {
+        throw std::runtime_error("'remotes' is not a sequence in " + where);
+    }
+    check_optional_sequence(node, "branches", where);
+    const std::string parent = " in " + where;
+    return Repo{
+        .name = name,
+        .remotes = read_unique_items(remotes, remote, parent, to_remote),
+        .branches =
+            read_unique_items(node["branches"], branch, parent, to_branch),
+    };
+}
+
+Tree to_tree(const YAML::Node &node, const std::string &where) {
+    const ItemKind repo{
+        .title = "repository",
+        .label_key = "name",
+        .keys = {"name", "remotes", "branches"},
+    };
+    const auto root = read_scalar<std::string>(node, "root", where);
+    check_optional_sequence(node, "repos", where);
+    const YAML::Node repos = node["repos"];
     return {
-        .root = node["root"].as<std::string>(),
-        .repos = repos,
-        .has_repos = repos_node.IsDefined() && repos_node.IsSequence(),
+        .root = root,
+        .repos = read_items(repos, repo, " in " + where, to_repo),
+        .has_repos = repos.IsDefined() && repos.IsSequence(),
     };
 }
 
 void validate_unique_repos(const std::vector<Tree> &trees) {
-    std::set<std::pair<std::string, std::string>> identities;
+    std::set<RepoKey> declared;
     for (const auto &tree : trees) {
         for (const auto &repo : tree.repos) {
-            const auto [_, inserted] = identities.emplace(tree.root, repo.name);
-            if (!inserted) {
+            if (!declared.insert(RepoKey{.root = tree.root, .name = repo.name})
+                     .second) {
                 throw std::runtime_error(
                     "Duplicate repository '" + repo.name + "' in tree '" +
                     tree.root + "'");
@@ -92,19 +210,25 @@ void validate_unique_repos(const std::vector<Tree> &trees) {
 }
 
 std::vector<Tree> parse_config_strict(const std::string &yaml) {
-    const YAML::Node config = YAML::Load(yaml);
-    const YAML::Node nodes = config["trees"];
+    const std::vector<YAML::Node> documents = YAML::LoadAll(yaml);
+    if (documents.size() > 1) {
+        throw std::runtime_error("more than one YAML document");
+    }
+    const YAML::Node config =
+        documents.empty() ? YAML::Node() : documents.front();
+    const ItemKind tree{
+        .title = "tree",
+        .label_key = "root",
+        .keys = {"root", "repos"},
+    };
+    if (config.IsMap()) {
+        check_keys(config, {"trees"}, "the top level");
+    }
+    const YAML::Node nodes = config.IsMap() ? config["trees"] : YAML::Node();
     if (!nodes.IsDefined() || !nodes.IsSequence()) {
         throw std::runtime_error("'trees' sequence is missing");
     }
-    std::vector<Tree> trees;
-    for (const auto &node : nodes) {
-        const YAML::Node repos = node["repos"];
-        if (repos.IsDefined() && !repos.IsNull() && !repos.IsSequence()) {
-            throw std::runtime_error("'repos' is not a sequence");
-        }
-        trees.push_back(to_tree(node));
-    }
+    std::vector<Tree> trees = read_items(nodes, tree, "", to_tree);
     validate_unique_repos(trees);
     return trees;
 }
@@ -115,14 +239,29 @@ struct RemoteConfigSpec {
     std::string ref;
 };
 
+bool has_scheme(const std::string &value) {
+    const std::size_t end = value.find("://");
+    return end != std::string::npos && end > 1 &&
+           std::ranges::all_of(value.substr(0, end), [](unsigned char letter) {
+               return std::isalnum(letter) != 0 || letter == '+' ||
+                      letter == '-' || letter == '.';
+           });
+}
+
+bool has_user_and_host(const std::string &value) {
+    const std::size_t at = value.find('@');
+    const std::size_t colon = value.find(':');
+    return at > 0 && at < colon && colon < value.find('/');
+}
+
 std::optional<RemoteConfigSpec> parse_remote_config(const std::string &value) {
-    std::size_t search_start = 0;
-    const std::size_t scheme = value.find("://");
-    if (scheme != std::string::npos) {
-        search_start = scheme + 3;
+    const bool scheme = has_scheme(value);
+    if (!scheme && !has_user_and_host(value)) {
+        return std::nullopt;
     }
 
-    const std::size_t separator = value.find("//", search_start);
+    const std::size_t separator =
+        value.find("//", scheme ? value.find("://") + 3 : 0);
     if (separator == std::string::npos) {
         return std::nullopt;
     }
@@ -158,54 +297,25 @@ bool is_safe_path(const std::string &path) {
     });
 }
 
-class TempCloneDir {
-  public:
-    TempCloneDir() {
-        const auto unique = std::to_string(
-            std::chrono::steady_clock::now().time_since_epoch().count());
-        path_ = fs::temp_directory_path() / ("mrm-config-" + unique);
-    }
-    ~TempCloneDir() {
-        std::error_code ec;
-        fs::remove_all(path_, ec);
-    }
-    const fs::path &path() const {
-        return path_;
-    }
-    TempCloneDir(const TempCloneDir &) = delete;
-    TempCloneDir &operator=(const TempCloneDir &) = delete;
-
-  private:
-    fs::path path_;
-};
-
 std::string fetch_remote_config(const RemoteConfigSpec &spec) {
     if (!is_safe_path(spec.path)) {
         throw std::runtime_error(
             "Invalid config path in remote config: " + spec.path);
     }
 
-    const TempCloneDir clone_dir;
-    const std::string destination = clone_dir.path().string();
+    const CancelNotice notice;
+    const SignalsBlocked left_to_the_watcher;
+    const UniqueDirectory temporary(fs::temp_directory_path(), "mrm-config-");
+    fs::path clone = temporary.path() / "shallow";
     try {
-        GitManager::clone(
-            spec.repo_url,
-            destination,
-            DEFAULT_TIMEOUT,
-            1,
-            spec.ref);
+        GitManager::clone(spec.repo_url, clone.string(), 1, spec.ref);
     } catch (const std::exception &) {
-        std::error_code ec;
-        fs::remove_all(clone_dir.path(), ec);
-        GitManager::clone(
-            spec.repo_url,
-            destination,
-            DEFAULT_TIMEOUT,
-            0,
-            spec.ref);
+        throw_if_cancelled();
+        clone = temporary.path() / "full";
+        GitManager::clone(spec.repo_url, clone.string(), 0, spec.ref);
     }
 
-    const fs::path config_path = clone_dir.path() / spec.path;
+    const fs::path config_path = clone / spec.path;
     std::ifstream file(config_path);
     if (!file.is_open()) {
         throw std::runtime_error(
@@ -220,7 +330,9 @@ std::string read_config_text(
     const std::string &config_file,
     const std::optional<RemoteConfigSpec> &remote) {
     if (remote) {
-        return fetch_remote_config(*remote);
+        std::string text = fetch_remote_config(*remote);
+        throw_if_cancelled();
+        return text;
     }
 
     std::error_code ec;
@@ -240,83 +352,28 @@ std::string read_config_text(
         std::istreambuf_iterator<char>());
 }
 
-std::string child_prefix(const std::string &name) {
-    return name == "." ? std::string{} : name + "/";
+std::set<std::string> names_of(const std::vector<Repo> &repos) {
+    std::set<std::string> names;
+    for (const auto &repo : repos) {
+        names.insert(repo.name);
+    }
+    return names;
 }
 
-bool is_direct_child(
-    const Repo &parent,
-    const Repo &child,
-    const std::vector<Repo> &all_repos) {
-    if (child.name == parent.name) {
-        return false;
-    }
-    const std::string parent_prefix = child_prefix(parent.name);
-    if (!child.name.starts_with(parent_prefix)) {
-        return false;
-    }
-    const bool intermediate_exists =
-        std::ranges::any_of(all_repos, [&](const Repo &middle) {
-            if (middle.name == parent.name || middle.name == child.name) {
-                return false;
-            }
-            const bool middle_contains_parent =
-                middle.name.starts_with(parent_prefix);
-            const bool child_contains_middle =
-                child.name.starts_with(child_prefix(middle.name));
-            return middle_contains_parent && child_contains_middle;
-        });
-    return !intermediate_exists;
-}
+using EnclosedRepos = std::map<std::optional<std::string>, std::vector<Repo>>;
 
-std::vector<Repo>
-find_parents(const Repo &repo, const std::vector<Repo> &all_repos) {
-    std::vector<Repo> parents;
-    for (const auto &parent : all_repos) {
-        if (is_direct_child(parent, repo, all_repos)) {
-            parents.push_back(parent);
-        }
+void add_enclosed(
+    const EnclosedRepos &enclosed,
+    const std::optional<std::string> &enclosing,
+    std::vector<Repo> &listed) {
+    const auto repos = enclosed.find(enclosing);
+    if (repos == enclosed.end()) {
+        return;
     }
-    return parents;
-}
-
-std::vector<Repo>
-find_children(const Repo &repo, const std::vector<Repo> &all_repos) {
-    std::vector<Repo> children;
-    for (const auto &child : all_repos) {
-        if (is_direct_child(repo, child, all_repos)) {
-            children.push_back(child);
-        }
+    for (const auto &repo : repos->second) {
+        listed.push_back(repo);
+        add_enclosed(enclosed, repo.name, listed);
     }
-    return children;
-}
-
-std::vector<Repo> to_dependency_tree(
-    const Repo &parent_repo,
-    const std::vector<Repo> &all_repos) {
-    std::vector<Repo> child_repos = find_children(parent_repo, all_repos);
-    for (auto &child : child_repos) {
-        child.children = to_dependency_tree(child, all_repos);
-    }
-    return child_repos;
-}
-
-int repository_depth(
-    const std::string &name,
-    const std::set<std::string> &repo_names) {
-    if (name == ".") {
-        return 0;
-    }
-
-    int depth = 1;
-    std::size_t separator = name.find('/');
-    while (separator != std::string::npos) {
-        if (repo_names.contains(name.substr(0, separator))) {
-            ++depth;
-        }
-        separator = name.find('/', separator + 1);
-    }
-    return depth;
 }
 
 std::vector<Tree> filter_trees_by_depth(
@@ -329,15 +386,11 @@ std::vector<Tree> filter_trees_by_depth(
 
     std::vector<Tree> filtered;
     for (const auto &tree : trees) {
-        std::set<std::string> repo_names;
-        for (const auto &repo : tree.repos) {
-            repo_names.insert(repo.name);
-        }
-
+        const std::set<std::string> names = names_of(tree.repos);
         Tree filtered_tree = tree;
         filtered_tree.repos.clear();
         for (const auto &repo : tree.repos) {
-            const int depth = repository_depth(repo.name, repo_names);
+            const int depth = repo_depth(names, repo.name);
             if (depth >= min_depth && depth <= max_depth) {
                 filtered_tree.repos.push_back(repo);
             }
@@ -475,24 +528,20 @@ ConfigDocument load_config_strict(const std::string &config_file) {
             .trees = std::move(trees),
         };
     } catch (const std::exception &e) {
-        throw std::runtime_error(
+        throw InvalidConfig(
             "Invalid config file " + config_file + ": " + e.what());
     }
 }
 
-std::vector<Tree> get_dependencies(const std::string &config_file) {
-    std::vector<Tree> trees = get_config(config_file);
+std::vector<Tree> list_parents_first(std::vector<Tree> trees) {
     for (auto &tree : trees) {
-        std::vector<Repo> tree_repos;
-        for (auto &repo : tree.repos) {
-            const std::vector<Repo> parent_repos =
-                find_parents(repo, tree.repos);
-            if (parent_repos.empty()) {
-                repo.children = to_dependency_tree(repo, tree.repos);
-                tree_repos.push_back(repo);
-            }
+        const std::set<std::string> names = names_of(tree.repos);
+        EnclosedRepos enclosed;
+        for (const auto &repo : tree.repos) {
+            enclosed[find_enclosing(names, repo.name)].push_back(repo);
         }
-        tree.repos = tree_repos;
+        tree.repos.clear();
+        add_enclosed(enclosed, std::nullopt, tree.repos);
     }
     return trees;
 }
@@ -548,43 +597,43 @@ std::vector<Tree> filter_trees_by_name(
     return filtered;
 }
 
-std::vector<Tree> load_trees(
-    const std::string &config_file,
-    const std::vector<std::string> &find_paths,
-    const std::vector<std::string> &root_patterns,
-    const std::vector<std::string> &name_patterns,
-    int min_depth,
-    int max_depth) {
-    std::vector<Tree> trees;
-
-    if (!find_paths.empty()) {
-        for (const auto &path : find_paths) {
+Selection select_repos(const RepositorySelector &selector) {
+    Selection selection;
+    if (selector.find_paths.empty()) {
+        const std::vector<Tree> declared = get_config(selector.config_file);
+        DirectoryIdentities identities;
+        selection.duplicates = find_duplicates(declared, identities);
+        selection.trees = filter_trees_by_depth(
+            declared,
+            selector.min_depth,
+            selector.max_depth);
+    } else {
+        std::vector<Tree> roots;
+        for (const auto &path : selector.find_paths) {
             std::error_code ec;
             if (!std::filesystem::exists(path, ec) || ec) {
                 throw std::runtime_error("Path not found: " + path);
             }
-        }
-
-        for (const auto &path : find_paths) {
-            std::string normalized = normalize_path(path);
-            if (std::ranges::find(trees, normalized, &Tree::root) !=
-                trees.end()) {
-                continue;
-            }
-            trees.push_back(
+            const std::string root = normalize_path(path);
+            roots.push_back(
                 Tree{
-                    .root = normalized,
-                    .repos = find_repos(normalized, min_depth, max_depth),
-                    .path = resolve_root(fs::current_path(), normalized),
+                    .root = root,
+                    .repos = {},
+                    .path = resolve_root(fs::current_path(), root),
                 });
         }
-    } else {
-        trees = get_config(config_file);
-        trees = filter_trees_by_depth(trees, min_depth, max_depth);
+        selection.trees = list_directories_once(roots, [&](const Tree &tree) {
+            return find_repos(
+                tree.root,
+                selector.min_depth,
+                selector.max_depth);
+        });
     }
 
-    trees = filter_trees_by_root(trees, root_patterns);
-    trees = filter_trees_by_name(trees, name_patterns);
-
-    return trees;
+    selection.trees = filter_trees_by_name(
+        filter_trees_by_root(selection.trees, selector.root_patterns),
+        selector.name_patterns);
+    selection.duplicates =
+        keep_errors_of(selection.duplicates, selection.trees);
+    return selection;
 }

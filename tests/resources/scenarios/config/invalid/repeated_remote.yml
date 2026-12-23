@@ -1,0 +1,12 @@
+trees:
+  - root: work
+    repos:
+      - name: app
+        remotes:
+          - name: origin
+            url: git@example.com:org/app.git
+          - name: upstream
+            url: git@example.com:upstream/app.git
+          - name: origin
+            url: git@example.com:fork/app.git
+        branches: []

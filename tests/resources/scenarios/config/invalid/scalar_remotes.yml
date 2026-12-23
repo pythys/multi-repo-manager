@@ -1,0 +1,9 @@
+trees:
+  - root: work
+    repos:
+      - name: app
+        remotes: origin
+        branches:
+          - name: master
+            remote: origin
+            is_current: true

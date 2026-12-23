@@ -15,25 +15,42 @@ target_sources(
             command/find.cpp
             command/init.cpp
             command/list.cpp
+            command/process_group.cpp
             command/remotesync.cpp
             command/repo_run.cpp
+            command/staged_clone.cpp
             command/status.cpp
             command/sync.cpp
+            command/sync_action.cpp
             command/sync_plan.cpp
             command/update.cpp
             completion/completion_bash.cpp
             completion/completion_spec.cpp
             completion/completion_zsh.cpp
+            core/nesting.cpp
             core/tracker.cpp
+            core/run_state.cpp
             core/tree.cpp
             persistence/config.cpp
             persistence/discovery.cpp
+            persistence/duplicates.cpp
             presentation/config_diff.cpp
+            presentation/line_list.cpp
             presentation/output_view.cpp
+            presentation/report.cpp
             presentation/tracked_operation.cpp
+            util/cancellation.cpp
             util/common.cpp
+            util/directory_identity.cpp
             util/runtime.cpp
-            vcs/git_manager.cpp)
+            util/signals_blocked.cpp
+            util/unique_directory.cpp
+            vcs/git_connection.cpp
+            vcs/git_manager.cpp
+            vcs/git_resource.cpp
+            vcs/git_status.cpp
+            vcs/git_worktree.cpp
+            vcs/ssh_credentials.cpp)
 
 target_include_directories(mrm_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(mrm_core PRIVATE Boost::headers Boost::filesystem)

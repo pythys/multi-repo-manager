@@ -4,16 +4,81 @@
 #include "test_utils.hpp"
 #include "vcs/git_guard.hpp"
 #include "vcs/git_manager.hpp"
+#include <exception>
 #include <filesystem>
 #include <gtest/gtest.h>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace fs = std::filesystem;
 const GitGuard git_guard;
 
 namespace {
+using test_utils::contains;
+using test_utils::create_repo;
+using test_utils::RestrictedPath;
 using test_utils::TempDir;
+
+struct FailedFind {
+    std::string error;
+    std::string output;
+};
+
+FailedFind failed_find(std::vector<std::string> args) {
+    args.insert(args.begin(), {"mrm", "find"});
+    std::vector<char *> argv;
+    argv.reserve(args.size());
+    for (auto &arg : args) {
+        argv.push_back(arg.data());
+    }
+    std::string error;
+    test_utils::StdoutCapture capture;
+    try {
+        parse_cli(static_cast<int>(argv.size()), argv.data());
+    } catch (const std::exception &e) {
+        error = e.what();
+    }
+    return {
+        .error = error,
+        .output = capture.finish(),
+    };
+}
+
+class RefusedFindTests : public testing::Test {
+  protected:
+    void SetUp() override {
+        create_repo("work/api");
+        create_repo("work/app");
+        test_utils::install_scenario("diff", "workspace.yml");
+    }
+
+    static void expect_refused(
+        const std::vector<std::string> &paths,
+        const std::string &reason) {
+        const auto printed = failed_find(paths);
+        EXPECT_TRUE(contains(printed.error, reason)) << printed.error;
+        EXPECT_EQ("", printed.output);
+
+        expect_save_refused(paths, reason);
+    }
+
+    static void expect_save_refused(
+        const std::vector<std::string> &paths,
+        const std::string &reason) {
+        std::vector<std::string> args = paths;
+        args.insert(args.end(), {"--save", "workspace.yml"});
+        const auto saved = failed_find(args);
+        EXPECT_TRUE(contains(saved.error, reason)) << saved.error;
+        EXPECT_EQ("", saved.output);
+        EXPECT_EQ(
+            test_utils::read_scenario("diff", "workspace.yml"),
+            test_utils::read_file("workspace.yml"));
+    }
+
+  private:
+    test_utils::ScopedTempCwd scratch_{"mrm-find-tests"};
+};
 } // namespace
 
 TEST(FindTests, MultiplePathsBecomeMultipleTrees) {
@@ -286,26 +351,179 @@ TEST(FindTests, RootRepoNameRoundTrips) {
     EXPECT_EQ(".", trees[0].repos[0].name);
 }
 
-TEST(FindTests, PermissionDeniedEntryIsIgnored) {
-    TempDir temp;
-    const fs::path root = temp.path() / "root";
-    const fs::path blocked = root / "blocked";
-    const fs::path output = temp.path() / "repos.yml";
-    fs::create_directories(blocked / "nested");
+TEST(FindTests, UnlistedDirectoryIsReportedAndSkipped) {
+    const test_utils::ScopedTempCwd scratch;
+    create_repo("work/api");
+    create_repo("work/vault/hidden");
+    for (const fs::perms perms : {fs::perms::none, fs::perms::owner_exec}) {
+        const RestrictedPath blocked("work/vault", perms);
+        if (!blocked.effective()) {
+            GTEST_SKIP() << "permissions are not enforced";
+        }
 
-    std::error_code ec;
-    fs::permissions(blocked, fs::perms::none, fs::perm_options::replace, ec);
-    ASSERT_FALSE(ec);
+        test_utils::StderrCapture capture;
+        const auto [result, output] =
+            test_utils::run_cli({"mrm", "find", "work", "--save", "mrm.yml"});
+        const std::string errors = capture.finish();
 
-    ASSERT_EQ(0, run_find({root.string()}, output.string()));
+        EXPECT_EQ(0, result);
+        EXPECT_TRUE(contains(errors, "Warning: cannot list work/vault: "));
+        const std::vector<Tree> trees = get_config("mrm.yml");
+        ASSERT_EQ(1, trees.size());
+        ASSERT_EQ(1, trees[0].repos.size());
+        EXPECT_EQ("api", trees[0].repos[0].name);
+    }
+}
 
-    const std::vector<Tree> trees = get_config(output.string());
-    ASSERT_EQ(1, trees.size());
-    EXPECT_EQ(root.lexically_normal().string(), trees[0].root);
+TEST(FindTests, DepthOptionsLeaveOutUnreadableRepos) {
+    const test_utils::ScopedTempCwd scratch;
+    create_repo("work/api");
+    create_repo("work/api/nested");
+    const RestrictedPath blocked("work/api/nested/.git", fs::perms::none);
 
-    fs::permissions(
-        blocked,
-        fs::perms::owner_all,
-        fs::perm_options::replace,
-        ec);
+    const auto [result, output] =
+        test_utils::run_cli({"mrm", "find", "work", "--maxdepth", "1"});
+
+    EXPECT_EQ(0, result);
+    EXPECT_TRUE(contains(output, "name: api\n"));
+    EXPECT_FALSE(contains(output, "nested"));
+}
+
+TEST_F(RefusedFindTests, PathThatIsNotADirectory) {
+    expect_refused({"absent"}, "Cannot scan absent");
+    expect_refused({"work", "absent"}, "Cannot scan absent");
+    expect_refused({"workspace.yml"}, "Cannot scan workspace.yml");
+}
+
+TEST_F(RefusedFindTests, RepoWithCorruptConfig) {
+    test_utils::write_file("work/app/.git/config", "[remote\n");
+    expect_refused({"work"}, "Cannot read repository work/app");
+}
+
+TEST_F(RefusedFindTests, RepoWithUnreadableGitDirectory) {
+    if (!RestrictedPath("work/app/.git", fs::perms::none).effective()) {
+        GTEST_SKIP() << "permissions are not enforced";
+    }
+    const std::vector<std::pair<std::string, fs::perms>> restrictions{
+        {"work/app/.git", fs::perms::none},
+        {"work/app/.git", fs::perms::owner_exec},
+        {"work/app", fs::perms::owner_read},
+    };
+    for (const auto &[path, perms] : restrictions) {
+        const RestrictedPath blocked(path, perms);
+        expect_refused({"work"}, "Cannot read repository work/app");
+    }
+}
+
+TEST_F(RefusedFindTests, SavingOverADeclaredRepoThatCannotBeListed) {
+    fs::create_directory_symlink("work", "alias");
+    const std::vector<std::vector<std::string>> spellings{
+        {"work"},
+        {"alias"},
+        {"."},
+        {fs::absolute("work").string()},
+        {"work/api", "./work/"},
+        {"--maxdepth", "1", "work"},
+    };
+    const RestrictedPath blocked("work/app", fs::perms::none);
+    if (!blocked.effective()) {
+        GTEST_SKIP() << "permissions are not enforced";
+    }
+    for (const auto &paths : spellings) {
+        expect_save_refused(paths, "app: permission denied");
+    }
+    EXPECT_EQ("", failed_find({"work"}).error);
+    EXPECT_EQ("", failed_find({"work", "--save", "new.yml"}).error);
+}
+
+TEST_F(RefusedFindTests, SavingOverADeclaredRepoInADirectoryThatIsClosed) {
+    create_repo("work/vault/web");
+    test_utils::install_scenario("diff", "workspace_hidden_repo.yml");
+    fs::create_directory_symlink("work", "alias");
+    const RestrictedPath blocked("work/vault", fs::perms::none);
+    if (!blocked.effective()) {
+        GTEST_SKIP() << "permissions are not enforced";
+    }
+    for (const std::string path : {"work", "alias"}) {
+        const std::vector<std::string> args{
+            path,
+            "--save",
+            "workspace_hidden_repo.yml",
+        };
+        EXPECT_TRUE(contains(
+            failed_find(args).error,
+            "Cannot read repository " + path + "/vault/web"));
+    }
+    EXPECT_EQ("", failed_find({"work", "--save", "workspace.yml"}).error);
+}
+
+TEST_F(RefusedFindTests, SavingOverAFileThatCannotBeRead) {
+    const RestrictedPath blocked("workspace.yml", fs::perms::owner_write);
+    if (!blocked.effective()) {
+        GTEST_SKIP() << "permissions are not enforced";
+    }
+    EXPECT_TRUE(contains(
+        failed_find({"work", "--save", "workspace.yml"}).error,
+        "workspace.yml"));
+}
+
+TEST_F(RefusedFindTests, SavingOverAnInvalidConfigThatMayDeclareAHiddenRepo) {
+    test_utils::install_scenario("config", "malformed_trees.yml");
+    {
+        const RestrictedPath blocked("work/app", fs::perms::none);
+        if (!blocked.effective()) {
+            GTEST_SKIP() << "permissions are not enforced";
+        }
+        const auto saved =
+            failed_find({"work", "--save", "malformed_trees.yml"});
+        EXPECT_TRUE(contains(
+            saved.error,
+            "Cannot save to malformed_trees.yml: it may declare a repository "
+            "in work/app, which cannot be listed. Invalid config file "))
+            << saved.error;
+        EXPECT_EQ("", saved.output);
+        EXPECT_EQ(
+            test_utils::read_scenario("config", "malformed_trees.yml"),
+            test_utils::read_file("malformed_trees.yml"));
+        EXPECT_EQ("", failed_find({"work"}).error);
+    }
+    EXPECT_EQ("", failed_find({"work", "--save", "malformed_trees.yml"}).error);
+    EXPECT_EQ(2, get_config("malformed_trees.yml").front().repos.size());
+}
+
+TEST_F(RefusedFindTests, SavingOnlyFailsForDeclaredReposInTheScan) {
+    test_utils::install_scenario("config", "malformed_trees.yml");
+    test_utils::write_file("empty.yml", "");
+    const RestrictedPath blocked("work/app", fs::perms::none);
+    for (const auto &args : std::vector<std::vector<std::string>>{
+             {"work/api", "--save", "malformed_trees.yml"},
+             {"work/api", "--save", "workspace.yml"},
+             {"work", "--maxdepth", "0", "--save", "workspace.yml"},
+             {"work", "--save", "empty.yml"},
+         }) {
+        EXPECT_EQ("", failed_find(args).error);
+    }
+}
+
+TEST_F(RefusedFindTests, PathThatCannotBeListed) {
+    const RestrictedPath blocked("work", fs::perms::owner_exec);
+    if (!blocked.effective()) {
+        GTEST_SKIP() << "permissions are not enforced";
+    }
+    expect_refused({"work"}, "Cannot scan work");
+}
+
+TEST_F(RefusedFindTests, WalkThatFails) {
+    constexpr int DEPTH_BEYOND_PATH_LIMIT = 25;
+    constexpr int NAME_LENGTH = 200;
+    const fs::path name(std::string(NAME_LENGTH, 'd'));
+    {
+        const test_utils::CurrentPathGuard guard;
+        fs::current_path("work");
+        for (int depth = 0; depth < DEPTH_BEYOND_PATH_LIMIT; ++depth) {
+            fs::create_directory(name);
+            fs::current_path(name);
+        }
+    }
+    expect_refused({"work"}, "Cannot scan work");
 }

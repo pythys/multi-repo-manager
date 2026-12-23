@@ -1,0 +1,8 @@
+trees: []
+trees:
+  - root: work
+    repos:
+      - name: app
+        remotes:
+          - name: origin
+            url: https://example.com/app.git

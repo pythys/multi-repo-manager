@@ -2,7 +2,9 @@
 #define SRC_LIB_PERSISTENCE_CONFIG_HPP_
 
 #include "core/tree.hpp"
-#include "util/constants.hpp"
+#include "persistence/duplicates.hpp"
+#include "util/command_options.hpp"
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -19,11 +21,16 @@ root_relative_to(const std::string &config_file, const std::string &root);
 
 std::string make_config_file(const std::vector<Tree> &trees);
 
+class InvalidConfig : public std::runtime_error {
+  public:
+    using std::runtime_error::runtime_error;
+};
+
 ConfigDocument load_config_strict(const std::string &config_file);
 
 std::vector<Tree> get_config(const std::string &config_file);
 
-std::vector<Tree> get_dependencies(const std::string &config_file);
+std::vector<Tree> list_parents_first(std::vector<Tree> trees);
 
 std::vector<Tree> filter_trees_by_root(
     const std::vector<Tree> &trees,
@@ -33,12 +40,11 @@ std::vector<Tree> filter_trees_by_name(
     const std::vector<Tree> &trees,
     const std::vector<std::string> &name_patterns);
 
-std::vector<Tree> load_trees(
-    const std::string &config_file,
-    const std::vector<std::string> &find_paths,
-    const std::vector<std::string> &root_patterns,
-    const std::vector<std::string> &name_patterns,
-    int min_depth = 0,
-    int max_depth = UNLIMITED_DEPTH);
+struct Selection {
+    std::vector<Tree> trees;
+    RepoErrors duplicates;
+};
+
+Selection select_repos(const RepositorySelector &selector);
 
 #endif // SRC_LIB_PERSISTENCE_CONFIG_HPP_

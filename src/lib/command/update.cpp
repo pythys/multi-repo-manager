@@ -7,15 +7,14 @@
 #include <string>
 
 namespace {
-void update_repo(RepoJob &job, int timeout_seconds) {
+void update_repo(RepoJob &job) {
     job.info("Updating repository");
     if (!find_current_branch(GitManager::get_branches(job.path()))) {
         throw std::runtime_error(
             "No tracked current branch in " +
             construct_repo_path(job.tree().root, job.repo().name));
     }
-    const auto summary_lines =
-        GitManager::fast_forward(job.path(), timeout_seconds);
+    const auto summary_lines = GitManager::fast_forward(job.path());
     for (const auto &line : summary_lines) {
         job.output(line);
     }
@@ -23,13 +22,7 @@ void update_repo(RepoJob &job, int timeout_seconds) {
 } // namespace
 
 int run_update(const UpdateOptions &options) {
-    const auto trees = load_trees(
-        options.selector.config_file,
-        options.selector.find_paths,
-        options.selector.root_patterns,
-        options.selector.name_patterns,
-        options.selector.min_depth,
-        options.selector.max_depth);
+    const auto [trees, duplicates] = select_repos(options.selector);
 
     return run_repos(
         trees,
@@ -37,6 +30,7 @@ int run_update(const UpdateOptions &options) {
             .jobs = options.jobs,
             .quiet = options.quiet,
             .success_message = "Finished updating repository",
+            .errors = duplicates,
         },
-        [&](RepoJob &job) { update_repo(job, options.timeout_seconds); });
+        update_repo);
 }

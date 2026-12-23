@@ -1,20 +1,12 @@
 #ifndef SRC_LIB_CORE_TRACKER_HPP_
 #define SRC_LIB_CORE_TRACKER_HPP_
 
+#include "core/run_state.hpp"
 #include "core/tree.hpp"
 #include <condition_variable>
-#include <deque>
 #include <mutex>
 #include <string>
 #include <vector>
-
-struct TrackerEvent {
-    std::string root;
-    std::string repo;
-    RepoPhase phase = RepoPhase::QUEUED;
-    MessageLevel level = MessageLevel::INFO;
-    std::string message;
-};
 
 class Tracker {
   public:
@@ -27,22 +19,29 @@ class Tracker {
         const std::string &message = "",
         MessageLevel level = MessageLevel::INFO);
 
-    std::vector<Tree> snapshot() const;
+    std::vector<Tree> trees() const;
 
-    bool wait_next_event(TrackerEvent &event);
+    std::vector<TreeRun> snapshot() const;
+
+    std::vector<TrackerEvent> wait_events();
 
     void close();
 
     void remove_repo(const std::string &root, const std::string &name);
 
+    void finish_repo(
+        const std::string &root,
+        const std::string &name,
+        RepoPhase phase);
+
   private:
-    Repo *recursive_find(const std::string &name, std::vector<Repo> &repos);
-    Repo &get_repo_locked(const std::string &root, const std::string &name);
+    void publish(const TrackerEvent &event);
 
     mutable std::mutex mutex_;
     std::condition_variable condition_;
     std::vector<Tree> trees_;
-    std::deque<TrackerEvent> events_;
+    std::vector<TreeRun> runs_;
+    std::vector<TrackerEvent> events_;
     bool closed_ = false;
 };
 

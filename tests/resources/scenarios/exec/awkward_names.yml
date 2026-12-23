@@ -1,0 +1,18 @@
+trees:
+  - root: my trees
+    repos:
+      - name: my repo
+        remotes: []
+        branches: []
+      - name: it's
+        remotes: []
+        branches: []
+      - name: say "hi"
+        remotes: []
+        branches: []
+      - name: ;touch INJECTED
+        remotes: []
+        branches: []
+      - name: $(touch INJECTED)
+        remotes: []
+        branches: []

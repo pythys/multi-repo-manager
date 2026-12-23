@@ -1,0 +1,4 @@
+trees:
+  - root: work
+    repos:
+      - app

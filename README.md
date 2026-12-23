@@ -6,7 +6,7 @@ a YAML repository list.
 Define your repositories once in a YAML file, then run a single command across
 all of them to turn hours of repetitive maintenance into minutes.
 
-Track one YAML file across multiple machines to ensure your repositories,
+Share one YAML file across multiple machines to ensure your repositories,
 remotes, and branches stay in sync, so you can switch devices or collaborate
 without setting up everything from scratch.
 

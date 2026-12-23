@@ -2,17 +2,14 @@
 #define SRC_LIB_PRESENTATION_TRACKED_OPERATION_HPP_
 
 #include "core/tracker.hpp"
-#include <cstdint>
 #include <memory>
 
-enum class DisplayFormat : std::uint8_t;
 class OutputView;
 
 class TrackedOperation {
   public:
-    TrackedOperation(
+    explicit TrackedOperation(
         const std::vector<Tree> &trees,
-        DisplayFormat format,
         bool quiet = false);
     ~TrackedOperation();
 

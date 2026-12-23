@@ -3,7 +3,6 @@
 #include "vcs/git_manager.hpp"
 #include <filesystem>
 #include <functional>
-#include <git2.h>
 #include <gtest/gtest.h>
 #include <map>
 #include <ostream>
@@ -14,42 +13,72 @@ namespace fs = std::filesystem;
 using test_utils::commit_files;
 using test_utils::create_repo;
 using test_utils::read_file;
+using test_utils::stage;
 using test_utils::write_file;
 
 const GitGuard git_guard;
 
-int sync_and_update(
-    const std::string &scenario,
-    const std::vector<std::string> &options) {
-    EXPECT_EQ(0, test_utils::sync(scenario).exit_code);
-    std::vector<std::string> args = {"mrm", "update", "--config", scenario};
-    args.insert(args.end(), options.begin(), options.end());
-    return test_utils::run_cli(args).exit_code;
-}
+TEST(UpdateTests, EveryRepoOfEveryTreeReachesItsRemote) {
+    const test_utils::ScopedTempCwd scratch("mrm-update-trees");
+    const std::map<std::string, fs::path> clones = {
+        {"origins/app", "first/app"},
+        {"origins/lib", "second/lib"},
+        {"origins/tool", "second/tool"},
+    };
+    for (const auto &[origin, clone] : clones) {
+        create_repo(origin);
+    }
+    ASSERT_EQ(0, test_utils::sync("multiple_trees.yml").exit_code);
 
-TEST(UpdateTests, DefaultTimeoutIsApplied) {
-    const test_utils::ScopedTempCwd scratch("mrm-update-default-timeout");
-    EXPECT_EQ(0, sync_and_update("basic_repositories.yml", {}));
-}
-
-TEST(UpdateTests, CustomTimeoutWorksWithMultipleRepos) {
-    const test_utils::ScopedTempCwd scratch("mrm-update-custom-timeout");
-    EXPECT_EQ(
-        0,
-        sync_and_update(
+    const std::vector<std::vector<std::string>> runs = {
+        {"mrm", "update", "--config", "multiple_trees.yml"},
+        {
+            "mrm",
+            "update",
+            "--config",
             "multiple_trees.yml",
-            {"--jobs", "2", "--timeout", "180"}));
+            "--jobs",
+            "2",
+            "--timeout",
+            "180",
+        },
+    };
+    for (const auto &args : runs) {
+        const std::string content = std::to_string(args.size());
+        for (const auto &[origin, clone] : clones) {
+            commit_files(origin, {{"file.txt", content}});
+        }
+        const auto [exit_code, output] = test_utils::run_cli(args);
+        EXPECT_EQ(0, exit_code) << output;
+        for (const auto &[origin, clone] : clones) {
+            EXPECT_EQ(content, read_file(clone / "file.txt")) << clone;
+        }
+    }
 }
 
-void stage(const fs::path &path, const std::string &file) {
-    git_repository *repo = nullptr;
-    git_index *index = nullptr;
-    EXPECT_EQ(0, git_repository_open(&repo, path.string().c_str()));
-    EXPECT_EQ(0, git_repository_index(&index, repo));
-    EXPECT_EQ(0, git_index_add_bypath(index, file.c_str()));
-    EXPECT_EQ(0, git_index_write(index));
-    git_index_free(index);
-    git_repository_free(repo);
+TEST(UpdateTests, AMissingRepoFailsAndTheOthersAreUpdated) {
+    const test_utils::ScopedTempCwd scratch("mrm-update-missing");
+    for (const char *name : {"app", "lib", "tool"}) {
+        create_repo("origins/" + std::string(name));
+    }
+    ASSERT_EQ(0, test_utils::sync("multiple_trees.yml").exit_code);
+    commit_files("origins/tool", {{"file.txt", "incoming\n"}});
+    fs::remove_all("second/lib");
+
+    const auto [exit_code, output] =
+        test_utils::run_cli({"mrm", "update", "-c", "multiple_trees.yml"});
+
+    EXPECT_EQ(1, exit_code);
+    EXPECT_TRUE(test_utils::contains(output, "[SUCCEEDED] first/app\n"));
+    EXPECT_TRUE(
+        test_utils::contains(
+            output,
+            "[FAILED] second/lib\n"
+            "  - Updating repository\n"
+            "  - Failed to open repository in "))
+        << output;
+    EXPECT_EQ("incoming\n", read_file("second/tool/file.txt"));
+    EXPECT_FALSE(fs::exists("second/lib"));
 }
 
 struct FastForwardTests : public ::testing::Test {
@@ -149,7 +178,7 @@ TEST_F(FastForwardTests, UpToDateAndAheadAreUnchanged) {
 
 TEST_F(FastForwardTests, FollowsAnUpstreamWithAnotherName) {
     publish();
-    GitManager::create_branch(app.string(), "local");
+    test_utils::create_branch(app.string(), "local");
     GitManager::switch_branch(app.string(), "local");
     write_file(
         app / ".git/config",
@@ -254,6 +283,10 @@ INSTANTIATE_TEST_SUITE_P(
                     read_file(app / ".git/refs/heads/master"));
             }},
         Refusal{
+            "DetachedHead",
+            "No tracked current branch in ",
+            [](const fs::path &app) { test_utils::detach_head(app); }},
+        Refusal{
             "LockedIndex",
             "index.lock",
             [](const fs::path &app) {
@@ -277,7 +310,7 @@ INSTANTIATE_TEST_SUITE_P(
     [](const auto &info) { return info.param.name; });
 
 TEST_F(FastForwardTests, BranchDeletedOnRemoteFails) {
-    GitManager::create_branch(origin.string(), "other");
+    test_utils::create_branch(origin.string(), "other");
     GitManager::switch_branch(origin.string(), "other");
     publish();
     GitManager::remove_branch(
@@ -294,21 +327,51 @@ TEST_F(FastForwardTests, BranchDeletedOnRemoteFails) {
 TEST_F(FastForwardTests, SubmodulesAdvanceAndSurviveRemoval) {
     create_repo(origin / "sub", {{"nested.txt", "nested\n"}});
     stage(origin, "sub");
-    GitManager::commit(origin.string(), "add submodule");
+    test_utils::commit(origin.string(), "add submodule");
     EXPECT_EQ(0, update().exit_code);
     commit_files(origin / "sub", {{"nested.txt", "bump\n"}});
-    GitManager::commit(origin.string(), "bump submodule");
+    test_utils::commit(origin.string(), "bump submodule");
     EXPECT_EQ(0, update().exit_code);
     EXPECT_EQ(head(origin), head(app));
     EXPECT_FALSE(GitManager::get_status(app.string()).has_changes);
 
     GitManager::clone((origin / "sub").string(), (app / "sub").string());
     fs::remove_all(origin / "sub");
-    GitManager::commit(origin.string(), "remove submodule");
+    test_utils::commit(origin.string(), "remove submodule");
     EXPECT_EQ(0, update().exit_code);
     EXPECT_EQ(head(origin), head(app));
     EXPECT_TRUE(GitManager::is_repo((app / "sub").string()));
     EXPECT_EQ(
         (std::vector<std::string>{"New file: sub/"}),
         GitManager::get_status(app.string()).messages);
+}
+
+TEST_F(FastForwardTests, SubmoduleWithContentIsNeverReplacedByAFile) {
+    create_repo(origin / "sub", {{"nested.txt", "nested\n"}});
+    stage(origin, "sub");
+    test_utils::commit(origin.string(), "add submodule");
+    ASSERT_EQ(0, update().exit_code);
+    fs::rename(origin / "sub", temp.path() / "sub");
+    commit_files(origin, {{"sub", "file\n"}});
+
+    const auto expect_refused = [&] {
+        const auto before = snapshot();
+        const auto [result, output] = update();
+        EXPECT_EQ(1, result);
+        EXPECT_TRUE(
+            test_utils::contains(output, "Submodule would be replaced: sub"))
+            << output;
+        EXPECT_EQ(before, snapshot());
+    };
+    fs::create_directories(app / "sub");
+    write_file(app / "sub/notes.txt", "mine\n");
+    expect_refused();
+    fs::remove_all(app / "sub");
+    GitManager::clone((temp.path() / "sub").string(), (app / "sub").string());
+    expect_refused();
+
+    fs::remove_all(app / "sub");
+    fs::create_directory(app / "sub");
+    EXPECT_EQ(0, update().exit_code);
+    EXPECT_EQ("file\n", read_file(app / "sub"));
 }

@@ -1,5 +1,6 @@
 #include "completion/completion_zsh.hpp"
 #include "util/common.hpp"
+#include <algorithm>
 #include <ranges>
 #include <sstream>
 #include <string>

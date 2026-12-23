@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <map>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -15,6 +16,7 @@ namespace {
 namespace fs = std::filesystem;
 const GitGuard git_guard;
 using test_utils::contains;
+using test_utils::RestrictedPath;
 
 void install_config(const std::string &name) {
     test_utils::write_file("mrm.yml", test_utils::read_scenario("diff", name));
@@ -30,7 +32,7 @@ void track_branch(const std::string &path, const std::string &branch) {
 void create_repo(const std::string &path) {
     const std::string name = fs::path(path).filename().string();
     GitManager::init(path, "master");
-    GitManager::commit(path, "init");
+    test_utils::commit(path, "init");
     GitManager::add_remote(
         path,
         Remote{
@@ -41,56 +43,23 @@ void create_repo(const std::string &path) {
 }
 
 std::string diff_output(const DiffOptions &options) {
-    testing::internal::CaptureStdout();
-    int result = -1;
-    try {
-        result = run_diff(options);
-    } catch (...) {
-        testing::internal::GetCapturedStdout();
-        throw;
-    }
-    const std::string output = testing::internal::GetCapturedStdout();
-    EXPECT_EQ(0, result);
-    return output;
+    test_utils::StdoutCapture capture;
+    EXPECT_EQ(0, run_diff(options));
+    return capture.finish();
 }
 
 std::string diff_error(const DiffOptions &options) {
-    testing::internal::CaptureStdout();
+    test_utils::StdoutCapture capture;
     std::string error;
     try {
         run_diff(options);
     } catch (const std::exception &e) {
         error = e.what();
     }
-    EXPECT_EQ("", testing::internal::GetCapturedStdout());
+    EXPECT_EQ("", capture.finish());
     EXPECT_NE("", error);
     return error;
 }
-
-class RestrictedPath {
-  public:
-    RestrictedPath(fs::path path, fs::perms perms) : path_(std::move(path)) {
-        fs::permissions(path_, perms);
-    }
-    ~RestrictedPath() {
-        std::error_code ec;
-        fs::permissions(path_, fs::perms::owner_all, ec);
-    }
-    RestrictedPath(const RestrictedPath &) = delete;
-    RestrictedPath &operator=(const RestrictedPath &) = delete;
-
-    bool effective() const {
-        if (!fs::is_directory(path_)) {
-            return !std::ifstream(path_).is_open();
-        }
-        std::error_code ec;
-        const fs::directory_iterator entries(path_, ec);
-        return static_cast<bool>(ec);
-    }
-
-  private:
-    fs::path path_;
-};
 
 class DiffTests : public testing::Test {
   protected:
@@ -212,10 +181,9 @@ TEST_F(DiffTests, ReadsRemoteConfigReferences) {
     test_utils::write_file(
         "infra/repos.yml",
         test_utils::read_scenario("diff", "workspace_api_only.yml"));
-    GitManager::commit("infra", "add config");
+    test_utils::commit("infra", "add config");
 
-    const std::string source =
-        fs::absolute("infra").generic_string() + "//repos.yml";
+    const std::string source = test_utils::file_url("infra") + "//repos.yml";
     const std::string patch = diff_output({.config_file = source});
     EXPECT_TRUE(patch.starts_with("--- a/repos.yml\n+++ b/repos.yml\n"));
     EXPECT_TRUE(contains(patch, "\n+      - name: app\n"));
@@ -265,18 +233,26 @@ TEST_F(DiffTests, MissingConfigFails) {
 }
 
 TEST_F(DiffTests, MalformedConfigsFail) {
-    for (const char *name : {
-             "config/malformed_trees.yml",
-             "config/missing_trees.yml",
-             "diff/scalar_trees.yml",
-             "diff/scalar_repos.yml",
-             "diff/repo_without_name.yml",
-         }) {
+    const std::map<std::string, std::string> reasons = {
+        {"config/malformed_trees.yml", "end of sequence flow not found"},
+        {"config/missing_trees.yml", "'trees' sequence is missing"},
+        {"diff/scalar_trees.yml", "'trees' sequence is missing"},
+        {"diff/scalar_repos.yml", "'repos' is not a sequence in tree 'work'"},
+        {
+            "diff/repo_without_name.yml",
+            "'name' is missing in repository 1 in tree 'work'",
+        },
+    };
+    for (const auto &[name, reason] : reasons) {
         const DiffOptions malformed{
             .config_file =
                 std::string(TEST_RESOURCES_DIR) + "/scenarios/" + name,
         };
-        EXPECT_TRUE(contains(diff_error(malformed), name)) << name;
+        const std::string error = diff_error(malformed);
+        EXPECT_TRUE(error.starts_with(
+            "Invalid config file " + malformed.config_file + ": "))
+            << error;
+        EXPECT_TRUE(error.ends_with(reason)) << error;
     }
 }
 
@@ -317,7 +293,7 @@ TEST_F(DiffTests, RepoWithUnreadableMetadataFails) {
 TEST_F(DiffTests, UnreadableTrackedBranchFails) {
     const std::vector<std::string> branches{"develop", "feature/x"};
     for (const auto &branch : branches) {
-        GitManager::create_branch("work/app", branch);
+        test_utils::create_branch("work/app", branch);
         track_branch("work/app", branch);
         ASSERT_EQ(0, run_find({"work"}, "mrm.yml"));
         ASSERT_EQ("", diff_output(options()));
@@ -338,7 +314,7 @@ TEST_F(DiffTests, UnreadableTrackedBranchFails) {
 }
 
 TEST_F(DiffTests, PackedAndDeletedBranchesAreReadable) {
-    GitManager::create_branch("work/app", "feature/x");
+    test_utils::create_branch("work/app", "feature/x");
     track_branch("work/app", "feature/x");
     track_branch("work/app", "feature");
     track_branch("work/app", "deleted");

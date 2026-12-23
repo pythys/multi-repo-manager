@@ -5,6 +5,11 @@ them.
 
 ## Language
 
+**Workspace**:
+The directory that holds a config file and the trees it lists. Never used of a
+single tree.
+_Avoid_: Project, manager repo
+
 **Tree**:
 A set of repos that share one root directory.
 _Avoid_: Workspace, group
@@ -14,7 +19,8 @@ The directory that a tree's repo names are relative to.
 _Avoid_: Base path, find path
 
 **Declared repo**:
-A repo listed in the config, in any tree.
+A repo listed in the config, in any tree. It is the directory its path leads to,
+however that path is spelled.
 _Avoid_: Tracked repo, configured repo, known repo
 
 **Undeclared repo**:

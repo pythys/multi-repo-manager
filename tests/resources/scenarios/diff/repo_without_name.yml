@@ -1,8 +1,7 @@
 trees:
   - root: work
     repos:
-      - label: api
-        remotes:
+      - remotes:
           - name: origin
             url: https://example.com/api.git
         branches:

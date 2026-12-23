@@ -263,7 +263,7 @@ TEST(CompletionSortingTests, PreservesRepositoryFilterOrder) {
     std::vector<std::string> name_patterns;
     int min_depth = 0;
     int max_depth = 0;
-    list->add_option("--root,-r", root_patterns, "root tree pattern");
+    list->add_option("--root,-r", root_patterns, "tree root pattern");
     list->add_option("--name,-n", name_patterns, "name pattern");
     list->add_option("--mindepth,-l", min_depth, "minimum depth");
     list->add_option("--maxdepth,-L", max_depth, "maximum depth");

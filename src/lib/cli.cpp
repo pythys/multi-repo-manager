@@ -9,15 +9,45 @@
 #include "command/status.hpp"
 #include "command/sync.hpp"
 #include "command/update.hpp"
-#include "persistence/config.hpp"
+#include "util/cancellation.hpp"
 #include "util/command_options.hpp"
 #include "util/constants.hpp"
+#include "vcs/git_manager.hpp"
 #include <CLI/CLI.hpp>
+#include <algorithm>
+#include <exception>
+#include <functional>
 #include <iostream>
+#include <limits>
+#include <memory>
 #include <string>
 #include <vector>
 
 namespace {
+struct Command {
+    CLI::App *app;
+    std::function<int()> run;
+};
+
+struct FindOptions {
+    std::vector<std::string> paths;
+    std::string save_path;
+    int min_depth = 0;
+    int max_depth = UNLIMITED_DEPTH;
+};
+
+CLI::App *add_command(
+    CLI::App &app,
+    const std::string &name,
+    const std::string &alias,
+    const std::string &description) {
+    return app.add_subcommand(name, description)->alias(alias);
+}
+
+CLI::Range non_negative() {
+    return {0, std::numeric_limits<int>::max(), "NONNEGATIVE"};
+}
+
 void add_depth_options(CLI::App *command, int &min_depth, int &max_depth) {
     command->add_option("--mindepth,-l", min_depth, "minimum repository depth")
         ->type_name("N");
@@ -36,268 +66,302 @@ bool depth_range_valid(int min_depth, int max_depth) {
     }
     return true;
 }
-} // namespace
 
-int parse_cli(int argc, char **argv) {
-    CLI::App app("multi-repo-manager", "mrm");
-    std::string config_file = "mrm.yml";
-
-    CLI::App *sync = app.add_subcommand("sync", "Synchronize repositories");
-    sync->alias("sy");
-    sync->add_option("--config,-c", config_file, "config file")
+void add_config_option(CLI::App *command, std::string &config_file) {
+    command->add_option("--config,-c", config_file, "config file")
         ->type_name("file");
-    int sync_jobs = 0;
-    sync->add_option("--jobs,-j", sync_jobs, "number of jobs")->type_name("N");
-    bool sync_quiet = false;
-    sync->add_flag("--quiet,-q", sync_quiet, "omit mrm status output");
-    int sync_timeout_seconds = DEFAULT_TIMEOUT;
-    sync->add_option(
-            "--timeout,-T",
-            sync_timeout_seconds,
-            "network operation timeout in seconds (0 = no timeout)")
-        ->type_name("seconds");
-    bool prune_remotes = false;
-    sync->add_flag("--prune-remotes,-R", prune_remotes, "prune remotes");
-    bool prune_branches = false;
-    sync->add_flag("--prune-branches,-B", prune_branches, "prune branches");
-    bool prune_repos = false;
-    sync->add_flag("--prune-repos,-P", prune_repos, "prune repositories");
-    bool prune_all = false;
-    sync->add_flag("--prune,-p", prune_all, "prune all");
-    bool sync_dry_run = false;
-    sync->add_flag("--dry-run,-d", sync_dry_run, "perform a dry run");
-    std::vector<std::string> sync_root_patterns;
-    sync->add_option("--root,-r", sync_root_patterns, "root tree pattern")
-        ->type_name("pattern");
+}
 
-    CLI::App *list = app.add_subcommand("list", "List repositories");
-    list->alias("ls");
-    list->add_option("--config,-c", config_file, "config file")
-        ->type_name("file");
-    std::vector<std::string> list_find_paths;
-    list->add_option("--find,-f", list_find_paths, "find repositories in paths")
-        ->type_name("dir");
-    std::vector<std::string> list_root_patterns;
-    list->add_option("--root,-r", list_root_patterns, "root tree pattern")
+void add_root_option(
+    CLI::App *command,
+    std::vector<std::string> &root_patterns) {
+    command->add_option("--root,-r", root_patterns, "tree root pattern")
         ->type_name("pattern");
-    std::vector<std::string> list_name_patterns;
-    list->add_option(
+}
+
+void add_source_options(CLI::App *command, RepositorySelector &selector) {
+    add_config_option(command, selector.config_file);
+    command
+        ->add_option(
+            "--find,-f",
+            selector.find_paths,
+            "find repositories in paths")
+        ->type_name("dir")
+        ->excludes("--config");
+}
+
+void add_filter_options(CLI::App *command, RepositorySelector &selector) {
+    add_root_option(command, selector.root_patterns);
+    command
+        ->add_option(
             "--name,-n",
-            list_name_patterns,
+            selector.name_patterns,
             "filter by repository name pattern")
         ->type_name("pattern");
-    int list_min_depth = 0;
-    int list_max_depth = UNLIMITED_DEPTH;
-    add_depth_options(list, list_min_depth, list_max_depth);
-    bool list_summary_mode = false;
-    list->add_flag(
+    add_depth_options(command, selector.min_depth, selector.max_depth);
+}
+
+void add_jobs_option(CLI::App *command, int &jobs) {
+    command->add_option("--jobs,-j", jobs, "number of jobs")
+        ->type_name("N")
+        ->check(non_negative());
+}
+
+void add_quiet_flag(CLI::App *command, bool &quiet) {
+    command->add_flag("--quiet,-q", quiet, "omit mrm status output");
+}
+
+void add_timeout_option(CLI::App *command, int &timeout_seconds) {
+    command
+        ->add_option(
+            "--timeout,-T",
+            timeout_seconds,
+            "seconds a server may stay silent (0 = no limit)")
+        ->type_name("seconds")
+        ->check(non_negative());
+}
+
+void add_dry_run_flag(CLI::App *command, bool &dry_run) {
+    command->add_flag("--dry-run,-d", dry_run, "perform a dry run");
+}
+
+template <typename Options>
+Command selecting_command(
+    CLI::App *command,
+    const std::shared_ptr<Options> &options,
+    int (*run)(const Options &)) {
+    return {
+        .app = command,
+        .run =
+            [options, run] {
+                const RepositorySelector &selector = options->selector;
+                return depth_range_valid(selector.min_depth, selector.max_depth)
+                           ? run(*options)
+                           : 1;
+            },
+    };
+}
+
+Command add_sync(CLI::App &app, int &timeout_seconds) {
+    CLI::App *command =
+        add_command(app, "sync", "sy", "Synchronize repositories");
+    const auto options = std::make_shared<SyncOptions>();
+    add_config_option(command, options->config_file);
+    add_jobs_option(command, options->jobs);
+    add_quiet_flag(command, options->quiet);
+    add_timeout_option(command, timeout_seconds);
+    command->add_flag(
+        "--prune-remotes,-R",
+        options->prune_remotes,
+        "prune remotes");
+    command->add_flag(
+        "--prune-branches,-B",
+        options->prune_branches,
+        "prune branches");
+    command->add_flag(
+        "--prune-repos,-P",
+        options->prune_repos,
+        "prune repositories");
+    command->add_flag_callback(
+        "--prune,-p",
+        [options] {
+            options->prune_remotes = true;
+            options->prune_branches = true;
+            options->prune_repos = true;
+        },
+        "prune all");
+    add_dry_run_flag(command, options->dry_run);
+    add_root_option(command, options->root_patterns);
+    return {
+        .app = command,
+        .run = [options] { return run_sync(*options); },
+    };
+}
+
+Command add_list(CLI::App &app) {
+    CLI::App *command = add_command(app, "list", "ls", "List repositories");
+    const auto options = std::make_shared<ListOptions>();
+    add_source_options(command, options->selector);
+    add_filter_options(command, options->selector);
+    command->add_flag(
         "--summary,-s",
-        list_summary_mode,
+        options->summary_mode,
         "display summary of trees with repository counts");
-    bool list_quiet = false;
-    list->add_flag("--quiet,-q", list_quiet, "omit mrm status output");
+    add_quiet_flag(command, options->quiet);
+    return selecting_command(command, options, run_list);
+}
 
-    CLI::App *find = app.add_subcommand("find", "Find repositories");
-    find->alias("fn");
-    std::vector<std::string> find_paths;
-    find->add_option("paths", find_paths, "paths")->type_name("dir");
-    std::string save_path;
-    CLI::Option *save_option =
-        find->add_option("--save,-s", save_path, "save results to file")
-            ->type_name("file")
-            ->expected(0, 1);
-    int find_min_depth = 0;
-    int find_max_depth = UNLIMITED_DEPTH;
-    add_depth_options(find, find_min_depth, find_max_depth);
+Command add_find(CLI::App &app) {
+    CLI::App *command = add_command(app, "find", "fn", "Find repositories");
+    const auto options = std::make_shared<FindOptions>();
+    command->add_option("paths", options->paths, "paths")->type_name("dir");
+    CLI::Option *save = command->add_option(
+        "--save,-s",
+        options->save_path,
+        "save results to file");
+    save->type_name("file")->expected(0, 1);
+    add_depth_options(command, options->min_depth, options->max_depth);
+    return {
+        .app = command,
+        .run =
+            [options, save] {
+                if (!depth_range_valid(
+                        options->min_depth,
+                        options->max_depth)) {
+                    return 1;
+                }
+                if (save->count() > 0 && options->save_path.empty()) {
+                    options->save_path = DEFAULT_CONFIG_FILE;
+                }
+                return run_find(
+                    options->paths,
+                    options->save_path,
+                    options->min_depth,
+                    options->max_depth);
+            },
+    };
+}
 
-    CLI::App *diff =
-        app.add_subcommand("diff", "Show changes between config and disk");
-    diff->alias("di");
-    diff->add_option("--config,-c", config_file, "config file")
-        ->type_name("file");
-    int diff_min_depth = 0;
-    int diff_max_depth = UNLIMITED_DEPTH;
-    add_depth_options(diff, diff_min_depth, diff_max_depth);
+Command add_diff(CLI::App &app) {
+    CLI::App *command =
+        add_command(app, "diff", "di", "Show changes between config and disk");
+    const auto options = std::make_shared<DiffOptions>();
+    add_config_option(command, options->config_file);
+    add_depth_options(command, options->min_depth, options->max_depth);
+    return {
+        .app = command,
+        .run =
+            [options] {
+                return depth_range_valid(options->min_depth, options->max_depth)
+                           ? run_diff(*options)
+                           : 1;
+            },
+    };
+}
 
-    CLI::App *status = app.add_subcommand("status", "Show repository status");
-    status->alias("st");
-    status->add_option("--config,-c", config_file, "config file")
-        ->type_name("file");
-    std::vector<std::string> status_find_paths;
-    status
-        ->add_option(
-            "--find,-f",
-            status_find_paths,
-            "find repositories in paths")
-        ->type_name("dir");
-    std::vector<std::string> status_root_patterns;
-    status->add_option("--root,-r", status_root_patterns, "root tree pattern")
-        ->type_name("pattern");
-    std::vector<std::string> status_name_patterns;
-    status
-        ->add_option(
-            "--name,-n",
-            status_name_patterns,
-            "filter by repository name pattern")
-        ->type_name("pattern");
-    int status_min_depth = 0;
-    int status_max_depth = UNLIMITED_DEPTH;
-    add_depth_options(status, status_min_depth, status_max_depth);
-    bool status_modified_only = false;
-    status->add_flag(
+Command add_status(CLI::App &app) {
+    CLI::App *command =
+        add_command(app, "status", "st", "Show repository status");
+    const auto options = std::make_shared<StatusOptions>();
+    add_source_options(command, options->selector);
+    add_filter_options(command, options->selector);
+    command->add_flag(
         "--modified,-m",
-        status_modified_only,
+        options->modified_only,
         "show only modified repositories");
-    int status_jobs = 0;
-    status->add_option("--jobs,-j", status_jobs, "number of jobs")
-        ->type_name("N");
-    bool status_quiet = false;
-    status->add_flag("--quiet,-q", status_quiet, "omit mrm status output");
+    add_jobs_option(command, options->jobs);
+    add_quiet_flag(command, options->quiet);
+    return selecting_command(command, options, run_status);
+}
 
-    CLI::App *update = app.add_subcommand("update", "Update repositories");
-    update->alias("up");
-    update->add_option("--config,-c", config_file, "config file")
-        ->type_name("file");
-    std::vector<std::string> update_find_paths;
-    update
-        ->add_option(
-            "--find,-f",
-            update_find_paths,
-            "find repositories in paths")
-        ->type_name("dir");
-    int update_jobs = 0;
-    update->add_option("--jobs,-j", update_jobs, "number of jobs")
-        ->type_name("N");
-    bool update_quiet = false;
-    update->add_flag("--quiet,-q", update_quiet, "omit mrm status output");
-    int update_timeout_seconds = DEFAULT_TIMEOUT;
-    update
-        ->add_option(
-            "--timeout,-T",
-            update_timeout_seconds,
-            "network operation timeout in seconds (0 = no timeout)")
-        ->type_name("seconds");
-    std::vector<std::string> update_root_patterns;
-    update->add_option("--root,-r", update_root_patterns, "root tree pattern")
-        ->type_name("pattern");
-    std::vector<std::string> update_name_patterns;
-    update
-        ->add_option(
-            "--name,-n",
-            update_name_patterns,
-            "filter by repository name pattern")
-        ->type_name("pattern");
-    int update_min_depth = 0;
-    int update_max_depth = UNLIMITED_DEPTH;
-    add_depth_options(update, update_min_depth, update_max_depth);
+Command add_update(CLI::App &app, int &timeout_seconds) {
+    CLI::App *command = add_command(app, "update", "up", "Update repositories");
+    const auto options = std::make_shared<UpdateOptions>();
+    add_source_options(command, options->selector);
+    add_jobs_option(command, options->jobs);
+    add_quiet_flag(command, options->quiet);
+    add_timeout_option(command, timeout_seconds);
+    add_filter_options(command, options->selector);
+    return selecting_command(command, options, run_update);
+}
 
-    CLI::App *remotesync =
-        app.add_subcommand("remotesync", "Sync between remotes");
-    remotesync->alias("rs");
-    remotesync->add_option("--config,-c", config_file, "config file")
-        ->type_name("file");
-    std::vector<std::string> remotesync_find_paths;
-    remotesync
-        ->add_option(
-            "--find,-f",
-            remotesync_find_paths,
-            "find repositories in paths")
-        ->type_name("dir");
-    std::string remotesync_source;
-    remotesync->add_option("--source,-s", remotesync_source, "source remote")
+Command add_remotesync(CLI::App &app, int &timeout_seconds) {
+    CLI::App *command =
+        add_command(app, "remotesync", "rs", "Sync between remotes");
+    const auto options = std::make_shared<RemoteSyncOptions>();
+    add_source_options(command, options->selector);
+    command->add_option("--source,-s", options->source_remote, "source remote")
         ->required()
         ->type_name("name");
-    std::string remotesync_target;
-    remotesync->add_option("--target,-t", remotesync_target, "target remote")
+    command->add_option("--target,-t", options->target_remote, "target remote")
         ->required()
         ->type_name("name");
-    std::vector<std::string> remotesync_branches;
-    remotesync->add_option("--branch,-b", remotesync_branches, "branch name")
+    command->add_option("--branch,-b", options->branches, "branch name")
         ->required()
         ->type_name("name");
-    bool remotesync_dry_run = false;
-    remotesync->add_flag(
-        "--dry-run,-d",
-        remotesync_dry_run,
-        "perform a dry run");
-    int remotesync_jobs = 0;
-    remotesync->add_option("--jobs,-j", remotesync_jobs, "number of jobs")
-        ->type_name("N");
-    bool remotesync_quiet = false;
-    remotesync->add_flag(
-        "--quiet,-q",
-        remotesync_quiet,
-        "omit mrm status output");
-    int remotesync_timeout_seconds = DEFAULT_TIMEOUT;
-    remotesync
-        ->add_option(
-            "--timeout,-T",
-            remotesync_timeout_seconds,
-            "network operation timeout in seconds (0 = no timeout)")
-        ->type_name("seconds");
-    std::vector<std::string> remotesync_root_patterns;
-    remotesync
-        ->add_option("--root,-r", remotesync_root_patterns, "root tree pattern")
-        ->type_name("pattern");
-    std::vector<std::string> remotesync_name_patterns;
-    remotesync
-        ->add_option(
-            "--name,-n",
-            remotesync_name_patterns,
-            "filter by repository name pattern")
-        ->type_name("pattern");
-    int remotesync_min_depth = 0;
-    int remotesync_max_depth = UNLIMITED_DEPTH;
-    add_depth_options(remotesync, remotesync_min_depth, remotesync_max_depth);
+    add_dry_run_flag(command, options->dry_run);
+    add_jobs_option(command, options->jobs);
+    add_quiet_flag(command, options->quiet);
+    add_timeout_option(command, timeout_seconds);
+    add_filter_options(command, options->selector);
+    return selecting_command(command, options, run_remotesync);
+}
 
-    CLI::App *exec =
-        app.add_subcommand("exec", "Execute command in repositories");
-    exec->alias("ex");
-    exec->footer(R"(
+Command add_exec(CLI::App &app) {
+    CLI::App *command =
+        add_command(app, "exec", "ex", "Execute command in repositories");
+    command->footer(R"(
 
 Available placeholders:
 {path}  -  full absolute path to repository
 {name}  -  repository name
 {root}  -  tree root path)");
-    std::string custom_command;
-    exec->add_option("--command,-m", custom_command, "command to run")
+    const auto options = std::make_shared<ExecutionOptions>();
+    command->add_option("--command,-m", options->command, "command to run")
         ->required()
         ->type_name("command");
-    exec->add_option("--config,-c", config_file, "config file")
-        ->type_name("file");
-    std::vector<std::string> exec_find_paths;
-    exec->add_option("--find,-f", exec_find_paths, "find repositories in paths")
-        ->type_name("dir");
-    std::vector<std::string> exec_root_patterns;
-    exec->add_option("--root,-r", exec_root_patterns, "root tree pattern")
-        ->type_name("pattern");
-    std::vector<std::string> exec_name_patterns;
-    exec->add_option(
-            "--name,-n",
-            exec_name_patterns,
-            "filter by repository name pattern")
-        ->type_name("pattern");
-    int exec_min_depth = 0;
-    int exec_max_depth = UNLIMITED_DEPTH;
-    add_depth_options(exec, exec_min_depth, exec_max_depth);
-    int exec_jobs = 0;
-    exec->add_option("--jobs,-j", exec_jobs, "number of jobs")->type_name("N");
-    bool exec_quiet = false;
-    exec->add_flag("--quiet,-q", exec_quiet, "omit mrm status output");
+    add_source_options(command, options->selector);
+    add_filter_options(command, options->selector);
+    add_jobs_option(command, options->jobs);
+    add_quiet_flag(command, options->quiet);
+    return selecting_command(command, options, run_exec);
+}
 
-    CLI::App *init = app.add_subcommand("init", "Initialize workspace");
-    init->alias("in");
-    std::string repos_path = "r";
-    init->add_option("--repos-path", repos_path, "repositories directory")
+Command add_init(CLI::App &app) {
+    CLI::App *command = add_command(app, "init", "in", "Initialize workspace");
+    const auto options = std::make_shared<InitOptions>();
+    command
+        ->add_option(
+            "--repos-path",
+            options->repos_path,
+            "repositories directory")
         ->type_name("path");
+    return {
+        .app = command,
+        .run = [options] { return run_init(*options); },
+    };
+}
 
-    CLI::App *completion =
-        app.add_subcommand("completion", "Generate completion");
-    completion->alias("co");
-    std::string completion_shell;
-    completion->add_option("shell", completion_shell, "Shell type")
+int print_completion(CLI::App &app, const std::string &shell) {
+    try {
+        std::cout << generate_script(app, shell);
+    } catch (const std::exception &ex) {
+        std::cerr << ex.what() << "\n";
+        return 1;
+    }
+    return 0;
+}
+
+Command add_completion(CLI::App &app) {
+    CLI::App *command =
+        add_command(app, "completion", "co", "Generate completion");
+    const auto shell = std::make_shared<std::string>();
+    command->add_option("shell", *shell, "Shell type")
         ->required()
         ->check(CLI::IsMember({"bash", "zsh", "spec"}));
+    return {
+        .app = command,
+        .run = [&app, shell] { return print_completion(app, *shell); },
+    };
+}
+} // namespace
+
+int parse_cli(int argc, char **argv) {
+    CLI::App app("multi-repo-manager", "mrm");
+    app.require_subcommand(0, 1);
+    int timeout_seconds = DEFAULT_TIMEOUT;
+    const std::vector<Command> commands = {
+        add_sync(app, timeout_seconds),
+        add_list(app),
+        add_find(app),
+        add_diff(app),
+        add_status(app),
+        add_update(app, timeout_seconds),
+        add_remotesync(app, timeout_seconds),
+        add_exec(app),
+        add_init(app),
+        add_completion(app),
+    };
 
     if (argc <= 1) {
         return app.exit(CLI::CallForHelp());
@@ -305,174 +369,23 @@ Available placeholders:
 
     try {
         app.parse(argc, argv);
+        if (app.get_subcommands().empty()) {
+            throw CLI::RequiredError::Subcommand(1);
+        }
     } catch (const CLI::ParseError &e) {
         return app.exit(e);
     }
 
-    const bool depth_valid =
-        depth_range_valid(list_min_depth, list_max_depth) &&
-        depth_range_valid(find_min_depth, find_max_depth) &&
-        depth_range_valid(diff_min_depth, diff_max_depth) &&
-        depth_range_valid(status_min_depth, status_max_depth) &&
-        depth_range_valid(update_min_depth, update_max_depth) &&
-        depth_range_valid(remotesync_min_depth, remotesync_max_depth) &&
-        depth_range_valid(exec_min_depth, exec_max_depth);
-    if (!depth_valid) {
-        return 1;
+    GitManager::set_server_timeout(timeout_seconds);
+    const CancelScope cancel_scope;
+    try {
+        return std::ranges::find(
+                   commands,
+                   app.get_subcommands().front(),
+                   &Command::app)
+            ->run();
+    } catch (const std::exception &) {
+        throw_if_cancelled();
+        throw;
     }
-
-    const bool has_find = !status_find_paths.empty() ||
-                          !update_find_paths.empty() ||
-                          !remotesync_find_paths.empty() ||
-                          !exec_find_paths.empty() || !list_find_paths.empty();
-
-    if (*sync && has_find) {
-        std::cerr << "Error: sync command does not support --find.\n";
-        std::cerr << "Use --config instead.\n";
-        return 1;
-    }
-
-    if (*sync) {
-        const bool should_prune_remotes = prune_all || prune_remotes;
-        const bool should_prune_branches = prune_all || prune_branches;
-        const bool should_prune_repos = prune_all || prune_repos;
-        SyncOptions options{
-            .config_file = config_file,
-            .root_patterns = sync_root_patterns,
-            .prune_remotes = should_prune_remotes,
-            .prune_branches = should_prune_branches,
-            .prune_repos = should_prune_repos,
-            .dry_run = sync_dry_run,
-            .jobs = sync_jobs,
-            .timeout_seconds = sync_timeout_seconds,
-            .quiet = sync_quiet,
-        };
-        return run_sync(options);
-    }
-
-    if (*list) {
-        ListOptions options{
-            .selector =
-                {
-                    .config_file = config_file,
-                    .find_paths = list_find_paths,
-                    .root_patterns = list_root_patterns,
-                    .name_patterns = list_name_patterns,
-                    .min_depth = list_min_depth,
-                    .max_depth = list_max_depth,
-                },
-            .summary_mode = list_summary_mode,
-            .quiet = list_quiet,
-        };
-        return run_list(options);
-    }
-
-    if (*find) {
-        if (save_option->count() > 0 && save_path.empty()) {
-            save_path = "mrm.yml";
-        }
-        return run_find(find_paths, save_path, find_min_depth, find_max_depth);
-    }
-
-    if (*diff) {
-        return run_diff(
-            DiffOptions{
-                .config_file = config_file,
-                .min_depth = diff_min_depth,
-                .max_depth = diff_max_depth,
-            });
-    }
-
-    if (*status) {
-        StatusOptions options{
-            .selector =
-                {
-                    .config_file = config_file,
-                    .find_paths = status_find_paths,
-                    .root_patterns = status_root_patterns,
-                    .name_patterns = status_name_patterns,
-                    .min_depth = status_min_depth,
-                    .max_depth = status_max_depth,
-                },
-            .modified_only = status_modified_only,
-            .jobs = status_jobs,
-            .quiet = status_quiet,
-        };
-        return run_status(options);
-    }
-
-    if (*update) {
-        UpdateOptions options{
-            .selector =
-                {
-                    .config_file = config_file,
-                    .find_paths = update_find_paths,
-                    .root_patterns = update_root_patterns,
-                    .name_patterns = update_name_patterns,
-                    .min_depth = update_min_depth,
-                    .max_depth = update_max_depth,
-                },
-            .jobs = update_jobs,
-            .timeout_seconds = update_timeout_seconds,
-            .quiet = update_quiet,
-        };
-        return run_update(options);
-    }
-
-    if (*remotesync) {
-        RemoteSyncOptions options{
-            .selector =
-                {
-                    .config_file = config_file,
-                    .find_paths = remotesync_find_paths,
-                    .root_patterns = remotesync_root_patterns,
-                    .name_patterns = remotesync_name_patterns,
-                    .min_depth = remotesync_min_depth,
-                    .max_depth = remotesync_max_depth,
-                },
-            .source_remote = remotesync_source,
-            .target_remote = remotesync_target,
-            .branches = remotesync_branches,
-            .dry_run = remotesync_dry_run,
-            .jobs = remotesync_jobs,
-            .timeout_seconds = remotesync_timeout_seconds,
-            .quiet = remotesync_quiet,
-        };
-        return run_remotesync(options);
-    }
-
-    if (*exec) {
-        ExecutionOptions options{
-            .selector =
-                {
-                    .config_file = config_file,
-                    .find_paths = exec_find_paths,
-                    .root_patterns = exec_root_patterns,
-                    .name_patterns = exec_name_patterns,
-                    .min_depth = exec_min_depth,
-                    .max_depth = exec_max_depth,
-                },
-            .command = custom_command,
-            .jobs = exec_jobs,
-            .quiet = exec_quiet,
-        };
-        return run_exec(options);
-    }
-
-    if (*completion) {
-        try {
-            std::cout << generate_script(app, completion_shell);
-        } catch (const std::exception &ex) {
-            std::cerr << ex.what() << "\n";
-            return 1;
-        }
-        return 0;
-    }
-
-    if (*init) {
-        InitOptions options{.repos_path = repos_path};
-        return run_init(options);
-    }
-
-    return 0;
 }

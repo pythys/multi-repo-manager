@@ -1,17 +1,8 @@
 #ifndef SRC_LIB_CORE_TREE_HPP_
 #define SRC_LIB_CORE_TREE_HPP_
 
-#include <cstdint>
 #include <string>
 #include <vector>
-
-enum class RepoPhase : std::uint8_t { QUEUED, RUNNING, SUCCEEDED, FAILED };
-enum class MessageLevel : std::uint8_t { INFO, WARNING, ERROR, OUTPUT };
-
-struct Message {
-    std::string text;
-    MessageLevel level;
-};
 
 struct Remote {
     std::string name;
@@ -26,11 +17,8 @@ struct Branch {
 
 struct Repo {
     std::string name;
-    RepoPhase phase = RepoPhase::QUEUED;
     std::vector<Remote> remotes;
     std::vector<Branch> branches;
-    std::vector<Repo> children;
-    std::vector<Message> messages;
 };
 
 struct Tree {

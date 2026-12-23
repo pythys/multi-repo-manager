@@ -1,6 +1,6 @@
 #include "command/repo_run.hpp"
-#include "presentation/output_view.hpp"
 #include "presentation/tracked_operation.hpp"
+#include "util/cancellation.hpp"
 #include "util/common.hpp"
 #include "util/constants.hpp"
 #include <atomic>
@@ -31,7 +31,13 @@ void run_job(Run &run, RepoJob &job) {
     const std::string &name = job.repo().name;
     run.tracker.set_phase(root, name, RepoPhase::RUNNING);
     try {
-        run.work(job);
+        const auto error =
+            run.options.errors.find({.root = root, .name = name});
+        if (error == run.options.errors.end()) {
+            run.work(job);
+        } else {
+            job.fail(error->second);
+        }
     } catch (const std::exception &e) {
         job.fail(e.what());
     } catch (...) {
@@ -39,6 +45,7 @@ void run_job(Run &run, RepoJob &job) {
     }
     if (job.failed()) {
         run.has_error.store(true);
+        run.tracker.finish_repo(root, name, RepoPhase::FAILED);
         return;
     }
     run.tracker.set_phase(
@@ -48,19 +55,9 @@ void run_job(Run &run, RepoJob &job) {
         run.options.success_message);
     if (job.hidden_on_success()) {
         run.tracker.remove_repo(root, name);
+        return;
     }
-}
-
-void add_nodes(
-    const Tree &tree,
-    const std::vector<Repo> &repos,
-    std::optional<std::size_t> parent,
-    std::vector<Node> &nodes) {
-    for (const auto &repo : repos) {
-        const std::size_t index = nodes.size();
-        nodes.push_back({.tree = &tree, .repo = &repo, .parent = parent});
-        add_nodes(tree, repo.children, index, nodes);
-    }
+    run.tracker.finish_repo(root, name, RepoPhase::SUCCEEDED);
 }
 
 void post_jobs(
@@ -74,6 +71,9 @@ void post_jobs(
             continue;
         }
         asio::post(pool, [&, i, parent] {
+            if (cancel_requested()) {
+                return;
+            }
             const auto job = std::make_shared<RepoJob>(
                 run.tracker,
                 *node.tree,
@@ -151,7 +151,7 @@ int run_repos(
     const std::vector<Tree> &trees,
     const RepoRunOptions &options,
     const std::function<void(RepoJob &)> &work) {
-    TrackedOperation operation(trees, DisplayFormat::PROGRESS, options.quiet);
+    TrackedOperation operation(trees, options.quiet);
     Run run{
         .tracker = operation.tracker(),
         .options = options,
@@ -159,15 +159,23 @@ int run_repos(
         .nodes = {},
     };
     for (const auto &tree : trees) {
-        add_nodes(tree, tree.repos, std::nullopt, run.nodes);
-    }
-    for (std::size_t i = 0; i < options.parents.size(); ++i) {
-        run.nodes.at(i).parent = options.parents[i];
+        for (const auto &repo : tree.repos) {
+            run.nodes.push_back({
+                .tree = &tree,
+                .repo = &repo,
+                .parent = options.parents.empty()
+                              ? std::nullopt
+                              : options.parents.at(run.nodes.size()),
+            });
+        }
     }
     asio::thread_pool pool(
         static_cast<std::size_t>(
             options.jobs > 0 ? options.jobs : SYNC_POOL_SIZE));
     post_jobs(pool, run, std::nullopt, nullptr);
     pool.join();
+    if (cancel_requested()) {
+        return CANCELLED_EXIT_CODE;
+    }
     return run.has_error.load() ? 1 : 0;
 }

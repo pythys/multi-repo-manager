@@ -6,6 +6,7 @@
 #include <git2.h>
 #include <gtest/gtest.h>
 #include <ostream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -26,7 +27,7 @@ struct RemoteSyncTests : public ::testing::Test {
 
     RemoteSyncTests() {
         test_utils::create_repo(upstream, {{"file.txt", "base\n"}});
-        GitManager::create_branch(upstream.string(), "feature");
+        test_utils::create_branch(upstream.string(), "feature");
         GitManager::clone(upstream.string(), app.string());
 
         git_repository *bare = nullptr;
@@ -158,7 +159,7 @@ INSTANTIATE_TEST_SUITE_P(
             "SourceMissing",
             "topic",
             [](const auto &repos) {
-                GitManager::create_branch(repos.app.string(), "topic");
+                test_utils::create_branch(repos.app.string(), "topic");
                 repos.leave_stale_ref("topic");
             },
             0,
@@ -217,6 +218,29 @@ TEST_F(RemoteSyncTests, PushRefusedByTheTargetFails) {
     EXPECT_EQ(1, exit_code);
     EXPECT_TRUE(contains(output, "[master] Failed to push")) << output;
     EXPECT_EQ(target, tip(fork, "master"));
+}
+
+TEST_F(RemoteSyncTests, PushNeverForces) {
+    const std::string behind =
+        read_file(app / ".git/refs/remotes/origin/master");
+    publish_local_master();
+    const std::string target = tip(fork, "master");
+    ASSERT_NE(target, behind);
+    advance_upstream();
+    const std::string diverged =
+        GitManager::fetch_branch(app.string(), "upstream", "master")
+            .value_or("missing");
+
+    for (const std::string &source :
+         {behind.substr(0, diverged.size()), diverged}) {
+        try {
+            GitManager::push(app.string(), "origin", source, "master");
+            ADD_FAILURE() << "pushed";
+        } catch (const std::runtime_error &e) {
+            EXPECT_TRUE(contains(e.what(), "non-fastforward")) << e.what();
+        }
+        EXPECT_EQ(target, tip(fork, "master"));
+    }
 }
 
 TEST_F(RemoteSyncTests, RepoStaysFailedWhenALaterBranchSucceeds) {

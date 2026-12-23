@@ -1,0 +1,20 @@
+trees:
+  - root: work
+    repos:
+      - name: app
+        remotes:
+          - name: origin
+            url: origin
+        branches: []
+  - root: alias/app/plugins
+    repos:
+      - name: auth
+        remotes:
+          - name: origin
+            url: origin
+        branches: []
+      - name: auth/vendor
+        remotes:
+          - name: origin
+            url: origin
+        branches: []

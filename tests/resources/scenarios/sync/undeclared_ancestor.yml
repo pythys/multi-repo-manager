@@ -1,0 +1,9 @@
+trees:
+  - root: work
+    repos:
+      - name: outer/app/lib
+        remotes: []
+        branches: []
+      - name: outer/app
+        remotes: []
+        branches: []

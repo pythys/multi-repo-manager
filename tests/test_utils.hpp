@@ -2,14 +2,18 @@
 #define TESTS_TEST_UTILS_HPP_
 
 #include "cli.hpp"
+#include "util/cancellation.hpp"
 #include "vcs/git_manager.hpp"
-#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <git2.h>
 #include <gtest/gtest.h>
 #include <map>
+#include <random>
+#include <stdexcept>
 #include <string>
+#include <system_error>
+#include <utility>
 #include <vector>
 
 namespace test_utils {
@@ -18,12 +22,8 @@ namespace fs = std::filesystem;
 
 class TempDir {
   public:
-    explicit TempDir(const std::string &prefix = "mrm-test") {
-        const auto unique = std::to_string(
-            std::chrono::steady_clock::now().time_since_epoch().count());
-        path_ = fs::temp_directory_path() / (prefix + "-" + unique);
-        fs::create_directories(path_);
-    }
+    explicit TempDir(const std::string &prefix = "mrm-test")
+        : path_(create(prefix)) {}
 
     ~TempDir() {
         std::error_code ec;
@@ -38,7 +38,89 @@ class TempDir {
     }
 
   private:
+    static fs::path create(const std::string &prefix) {
+        std::random_device random;
+        while (true) {
+            const fs::path path = fs::temp_directory_path() /
+                                  (prefix + "-" + std::to_string(random()));
+            if (fs::create_directory(path)) {
+                return path;
+            }
+        }
+    }
+
     fs::path path_;
+};
+
+class RestrictedPath {
+  public:
+    RestrictedPath(fs::path path, fs::perms perms)
+        : path_(std::move(path)), original_(fs::status(path_).permissions()) {
+        fs::permissions(path_, perms);
+    }
+
+    ~RestrictedPath() {
+        std::error_code ec;
+        fs::permissions(path_, original_, ec);
+    }
+
+    RestrictedPath(const RestrictedPath &) = delete;
+    RestrictedPath &operator=(const RestrictedPath &) = delete;
+
+    bool effective() const {
+        if (!fs::is_directory(path_)) {
+            return !std::ifstream(path_).is_open();
+        }
+        std::error_code ec;
+        const fs::directory_iterator entries(path_, ec);
+        return static_cast<bool>(ec);
+    }
+
+  private:
+    fs::path path_;
+    fs::perms original_;
+};
+
+template <void (*Start)(), std::string (*Stop)()> class StreamCapture {
+  public:
+    StreamCapture() {
+        Start();
+    }
+
+    ~StreamCapture() {
+        if (active_) {
+            Stop();
+        }
+    }
+
+    StreamCapture(const StreamCapture &) = delete;
+    StreamCapture &operator=(const StreamCapture &) = delete;
+
+    std::string finish() {
+        active_ = false;
+        return Stop();
+    }
+
+  private:
+    bool active_ = true;
+};
+
+using StdoutCapture = StreamCapture<
+    testing::internal::CaptureStdout,
+    testing::internal::GetCapturedStdout>;
+using StderrCapture = StreamCapture<
+    testing::internal::CaptureStderr,
+    testing::internal::GetCapturedStderr>;
+
+class CancelledRun {
+  public:
+    CancelledRun() {
+        request_cancel();
+    }
+
+  private:
+    CancelScope scope_;
+    CancelListener listener_{[](CancelLevel) {}};
 };
 
 class CurrentPathGuard {
@@ -94,6 +176,16 @@ inline void write_file(const fs::path &path, const std::string &content) {
     file << content;
 }
 
+inline std::string file_url(const fs::path &path) {
+    return "file://" + fs::absolute(path).generic_string();
+}
+
+void commit(const std::string &path, const std::string &message);
+
+void create_branch(const std::string &path, const std::string &branch_name);
+
+void stage(const fs::path &repo, const std::string &file);
+
 inline void commit_files(
     const fs::path &repo,
     const std::map<std::string, std::string> &files) {
@@ -101,7 +193,7 @@ inline void commit_files(
         fs::create_directories((repo / name).parent_path());
         write_file(repo / name, content);
     }
-    GitManager::commit(repo.string(), "commit");
+    commit(repo.string(), "commit");
 }
 
 inline void create_repo(
@@ -109,6 +201,11 @@ inline void create_repo(
     const std::map<std::string, std::string> &files = {}) {
     GitManager::init(path.string(), "master");
     commit_files(path, files);
+}
+
+inline void append_to_config(const fs::path &repo, const std::string &content) {
+    const fs::path config = repo / ".git/config";
+    write_file(config, read_file(config) + content);
 }
 
 inline void add_worktree(
@@ -173,17 +270,21 @@ struct CliResult {
     std::string output;
 };
 
-inline CliResult run_cli(std::vector<std::string> args) {
+inline int call_cli(std::vector<std::string> args) {
     std::vector<char *> argv;
     argv.reserve(args.size());
     for (auto &arg : args) {
         argv.push_back(arg.data());
     }
-    testing::internal::CaptureStdout();
-    const int exit_code = parse_cli(static_cast<int>(argv.size()), argv.data());
+    return parse_cli(static_cast<int>(argv.size()), argv.data());
+}
+
+inline CliResult run_cli(const std::vector<std::string> &args) {
+    StdoutCapture capture;
+    const int exit_code = call_cli(args);
     return CliResult{
         .exit_code = exit_code,
-        .output = testing::internal::GetCapturedStdout(),
+        .output = capture.finish(),
     };
 }
 
@@ -204,7 +305,6 @@ inline std::string cli_error(const std::vector<std::string> &args) {
     try {
         run_cli(args);
     } catch (const std::exception &e) {
-        testing::internal::GetCapturedStdout();
         return e.what();
     }
     return "";

@@ -2,7 +2,6 @@
 #define SRC_LIB_VCS_GIT_MANAGER_HPP_
 
 #include "core/tree.hpp"
-#include "util/constants.hpp"
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -17,19 +16,15 @@ enum class BranchSyncState : std::uint8_t {
 
 class GitManager {
   public:
+    static void set_server_timeout(int seconds);
+
     static bool is_repo(const std::string &path);
 
     static void init(const std::string &path, const std::string &branch);
 
-    static void commit(const std::string &path, const std::string &message);
-
-    static void
-    create_branch(const std::string &path, const std::string &branch_name);
-
     static void clone(
         const std::string &source,
         const std::string &destination,
-        int timeout = DEFAULT_TIMEOUT,
         int depth = 0,
         const std::string &ref = "");
 
@@ -50,8 +45,7 @@ class GitManager {
     static bool set_branch_upstream(
         const std::string &path,
         const std::string &branch_name,
-        const std::string &remote_name,
-        int timeout = DEFAULT_TIMEOUT);
+        const std::string &remote_name);
 
     static std::vector<Branch> get_branches(const std::string &path);
 
@@ -71,18 +65,15 @@ class GitManager {
     static std::optional<std::string> fetch_branch(
         const std::string &path,
         const std::string &remote_name,
-        const std::string &branch,
-        int timeout = DEFAULT_TIMEOUT);
+        const std::string &branch);
 
-    static std::vector<std::string>
-    fast_forward(const std::string &path, int timeout = DEFAULT_TIMEOUT);
+    static std::vector<std::string> fast_forward(const std::string &path);
 
     static void push(
         const std::string &path,
         const std::string &remote_name,
         const std::string &source,
-        const std::string &remote_branch,
-        int timeout = DEFAULT_TIMEOUT);
+        const std::string &remote_branch);
 
     static BranchSyncState compare_branches(
         const std::string &path,

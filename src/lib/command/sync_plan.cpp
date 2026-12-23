@@ -1,7 +1,10 @@
 #include "command/sync_plan.hpp"
+#include "core/nesting.hpp"
 #include "util/common.hpp"
 #include <algorithm>
 #include <filesystem>
+#include <iterator>
+#include <ranges>
 #include <set>
 #include <stdexcept>
 
@@ -99,10 +102,22 @@ std::vector<std::string> find_errors(
     if (!state && !missing_parent.empty()) {
         return {skipped_message(missing_parent)};
     }
-    if (!state && !find_named(repo.remotes, "origin")) {
+    const Remote *origin = find_named(repo.remotes, "origin");
+    if (!state && !origin) {
         return {"No remote `origin` to clone from"};
     }
+    if (!state && origin->url.empty()) {
+        return {"Remote `origin` has no URL to clone from"};
+    }
     std::vector<std::string> errors;
+    for (const auto &remote : repo.remotes) {
+        const Remote *existing =
+            state ? find_named(state->remotes, remote.name) : nullptr;
+        if (remote.url.empty() && (!existing || !existing->url.empty())) {
+            errors.push_back(
+                "Remote `" + remote.name + "` has no URL in config");
+        }
+    }
     for (const auto &branch : repo.branches) {
         const std::string label = "Branch `" + branch.name + "` ";
         if (branch.remote.empty()) {
@@ -153,10 +168,9 @@ struct InScopeRepo {
 void list_repos(
     const SyncObservation &observation,
     const Tree &tree,
-    const std::vector<Repo> &repos,
     std::vector<InScopeRepo> &listed,
     SyncPlan &plan) {
-    for (const auto &repo : repos) {
+    for (const auto &repo : tree.repos) {
         const std::string path = construct_repo_path(tree.path, repo.name);
         const auto state = observation.repos_on_disk.find(path);
         const auto resolved = observation.resolved_paths.find(path);
@@ -172,23 +186,10 @@ void list_repos(
         repo_plan.root = tree.root;
         repo_plan.name = repo.name;
         plan.repos.push_back(repo_plan);
-        list_repos(observation, tree, repo.children, listed, plan);
     }
 }
 
 using RepoIndexes = std::map<std::string, std::size_t>;
-
-std::optional<std::size_t>
-find_parent(const RepoIndexes &indexes, std::filesystem::path path) {
-    while (path.has_relative_path()) {
-        path = path.parent_path();
-        const auto parent = indexes.find(path.string());
-        if (parent != indexes.end()) {
-            return parent->second;
-        }
-    }
-    return std::nullopt;
-}
 
 void plan_repos(
     const SyncObservation &observation,
@@ -196,26 +197,46 @@ void plan_repos(
     SyncPlan &plan) {
     std::vector<InScopeRepo> repos;
     for (const auto &tree : observation.trees) {
-        list_repos(observation, tree, tree.repos, repos, plan);
+        list_repos(observation, tree, repos, plan);
     }
     RepoIndexes parents_first;
+    RepoIndexes duplicates;
     for (std::size_t i = 0; i < repos.size(); ++i) {
-        const auto [first, inserted] = parents_first.emplace(repos[i].path, i);
-        if (!inserted) {
-            const RepoPlan &declared = plan.repos[first->second];
-            plan.repos[i].errors.push_back(
-                "Already declared as `" +
-                construct_repo_path(declared.root, declared.name) + "`");
+        RepoPlan &repo_plan = plan.repos[i];
+        const auto duplicate = observation.duplicates.find(
+            {.root = repo_plan.root, .name = repo_plan.name});
+        if (duplicate == observation.duplicates.end()) {
+            parents_first.emplace(repos[i].path, i);
+        } else {
+            repo_plan.errors.push_back(duplicate->second);
+            duplicates.emplace(repos[i].path, i);
         }
     }
+    parents_first.merge(duplicates);
+    const auto paths = parents_first | std::views::keys;
+    const std::set<std::string> enclosing_paths(paths.begin(), paths.end());
+    const auto &out_of_scope = observation.missing_out_of_scope;
+    std::set<std::string> all_paths = enclosing_paths;
+    std::ranges::copy(
+        out_of_scope | std::views::keys,
+        std::inserter(all_paths, all_paths.end()));
     for (const auto &[path, index] : parents_first) {
         const auto &[repo, state, _] = repos[index];
         RepoPlan &repo_plan = plan.repos[index];
-        repo_plan.parent = find_parent(parents_first, path);
+        if (const auto enclosing = find_enclosing(enclosing_paths, path)) {
+            repo_plan.parent = parents_first.at(*enclosing);
+        }
         std::string missing_parent;
         if (repo_plan.parent && !repos[*repo_plan.parent].state &&
             !plan.repos[*repo_plan.parent].errors.empty()) {
             missing_parent = repos[*repo_plan.parent].repo->name;
+        }
+        const auto nearest = find_enclosing(all_paths, path);
+        if (nearest && !enclosing_paths.contains(*nearest)) {
+            missing_parent = out_of_scope.at(*nearest);
+        }
+        if (!repo_plan.errors.empty()) {
+            continue;
         }
         repo_plan.errors =
             find_errors(*repo, state, missing_parent, options.prune_remotes);
@@ -225,10 +246,7 @@ void plan_repos(
     }
 }
 
-void hold(
-    const std::string &path,
-    const std::string &label,
-    std::map<std::string, std::string> &holders) {
+void hold(const std::string &path, const std::string &label, Holders &holders) {
     std::filesystem::path directory = path;
     while (holders.emplace(directory.string(), label).second) {
         directory = directory.parent_path();
@@ -236,13 +254,33 @@ void hold(
 }
 
 void plan_prune(const SyncObservation &observation, SyncPlan &plan) {
+    for (const auto &held : observation.held) {
+        if (!held.error.empty()) {
+            plan.prune_errors.push_back(
+                "Deleting no repo: cannot read declared repo `" + held.label +
+                "`: " + held.error);
+        }
+    }
+    if (!plan.prune_errors.empty()) {
+        return;
+    }
     std::set<std::string> handled;
-    std::map<std::string, std::string> holders;
+    Holders &holders = plan.holders;
     for (const auto &held : observation.held) {
         handled.insert(held.path);
         hold(held.path, held.label, holders);
         for (const auto &path : held.depends_on) {
             hold(path, held.label, holders);
+        }
+    }
+    for (const auto &repo : std::views::reverse(observation.found)) {
+        const auto holder = holders.find(repo.path);
+        if (holder == holders.end()) {
+            continue;
+        }
+        const std::string label = holder->second;
+        for (const auto &path : repo.inside) {
+            hold(path, label, holders);
         }
     }
     for (const auto &repo : observation.found) {
@@ -253,8 +291,7 @@ void plan_prune(const SyncObservation &observation, SyncPlan &plan) {
         if (holder == holders.end()) {
             plan.pruned.push_back(repo);
         } else {
-            plan.kept.push_back(
-                "repo `" + repo.label + "`: contains `" + holder->second + "`");
+            plan.kept.push_back(kept_message(repo.label, holder->second));
         }
     }
 }
@@ -284,6 +321,11 @@ std::string describe(const SyncAction &action) {
 }
 } // namespace
 
+std::string
+kept_message(const std::string &repo_label, const std::string &holder_label) {
+    return "repo `" + repo_label + "`: contains `" + holder_label + "`";
+}
+
 std::string skipped_message(const std::string &parent) {
     return "Skipped: parent `" + parent + "` could not be cloned";
 }
@@ -297,9 +339,10 @@ plan_sync(const SyncObservation &observation, const SyncOptions &options) {
 }
 
 bool has_errors(const SyncPlan &plan) {
-    return std::ranges::any_of(plan.repos, [](const RepoPlan &repo) {
-        return !repo.errors.empty();
-    });
+    return !plan.prune_errors.empty() ||
+           std::ranges::any_of(plan.repos, [](const RepoPlan &repo) {
+               return !repo.errors.empty();
+           });
 }
 
 std::string render_sync_plan(const SyncPlan &plan, bool quiet) {
@@ -320,6 +363,9 @@ std::string render_sync_plan(const SyncPlan &plan, bool quiet) {
         for (const auto &kept : repo.kept) {
             text += "  keep " + kept + "\n";
         }
+    }
+    for (const auto &error : plan.prune_errors) {
+        text += "error: " + error + "\n";
     }
     for (const auto &repo : plan.pruned) {
         text += "delete repo `" + repo.label + "`\n";

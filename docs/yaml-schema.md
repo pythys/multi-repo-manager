@@ -5,7 +5,9 @@ that `mrm find` writes and `mrm sync` reads, not a primary configuration guide.
 
 If `--config` is omitted, `mrm.yml` in the current directory is used. `--config`
 also accepts a git repository reference (`<repo-url>//<path>[?ref=<ref>]`) so
-the config can be fetched from a repo over SSH or HTTPS; see
+the config can be fetched from a repo over SSH or HTTPS, or from one on this
+machine with `file://`. `<repo-url>` must start with a scheme or have the form
+`user@host:path`; any other value is a local file. See
 [remote config](usage.md#remote-config).
 
 ## recommended workflow
@@ -37,20 +39,23 @@ trees:
 ```
 
 - Each file contains a list of trees. `trees` is required and must be a
-  sequence, which may be empty (`trees: []`). Every command rejects a file
-  without it, or with malformed YAML, and exits `1`.
+  sequence, which may be empty (`trees: []`).
 - A `tree` is a set of repositories under a common root directory.
 - A `root` is an absolute path, or a path relative to the directory of the
   config file. In a [remote config](usage.md#remote-config) it is relative to
   the current directory.
 - The `repos` are a collection of repositories under the tree. A tree without
   `repos` is empty, but `mrm sync --prune-repos` requires `repos: []` to say so.
-- A repository may be declared only once. When two declarations resolve to the
-  same path, `mrm sync` reports the second one as an error.
+- A repository may be declared only once. When two declarations lead to the same
+  directory, every command that reads the config
+  [fails the second one](usage.md#directories-declared-twice).
 - Each repo has a `name` (relative to the tree root), a list of `remotes`, and a
   list of `branches`. When the tree root is itself a repository, its `name` is
   `.`.
-- Each remote has a `name` and a `url`.
+- Each remote has a `name` and a `url`. An empty `url` (`""`) stands for a
+  remote without a fetch URL. `mrm sync` leaves such a remote alone when it has
+  no URL on disk either, and otherwise fails the repo: it cannot add the remote,
+  clear its URL or clone from it.
 - Each branch has a `name`, a `remote` it tracks, and a boolean `is_current`
   indicating if it is the currently selected branch.
 - `branches` contains local branches that track a remote branch. Local branches
@@ -59,6 +64,25 @@ trees:
   of existing ones when needed without moving them, and switches to the branch
   with `is_current: true`. In a repository it has just cloned, the default
   branch also starts at `<remote>/<name>`.
+
+## invalid configs
+
+Every command rejects an invalid config before doing anything: it names the
+problem on stderr and exits `1`. A config is invalid when:
+
+- it is not valid YAML, or holds more than one YAML document
+- `trees` is missing or not a sequence
+- a tree, repo, remote or branch is not a mapping
+- any level has a key that the [schema](#schema) does not list
+- a key appears twice in the same mapping
+- `remotes` is missing or not a sequence; `remotes: []` is valid
+- `repos` or `branches` has a value that is not a sequence; both may be left out
+  or empty
+- a `root`, `name`, `url`, `remote` or `is_current` is missing or null (`null`,
+  `~` or no value); quote a name that is literally `"null"`
+- `is_current` is not a boolean
+- a tree declares the same `name` twice, or two trees with the same `root` do
+- a repo has two remotes or two branches with the same `name`
 
 ## minimal example
 

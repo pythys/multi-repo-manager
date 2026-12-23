@@ -8,6 +8,7 @@
 
 struct ExecPlanItem {
     std::string root;
+    std::string root_path;
     std::string repo_name;
     std::string repo_path;
     std::string command;

@@ -2,15 +2,11 @@
 #include "presentation/output_view.hpp"
 #include "util/runtime.hpp"
 
-TrackedOperation::TrackedOperation(
-    const std::vector<Tree> &trees,
-    DisplayFormat format,
-    bool quiet)
+TrackedOperation::TrackedOperation(const std::vector<Tree> &trees, bool quiet)
     : tracker_(), view_(nullptr) {
     tracker_.populate(trees);
     view_ = create_output_view(
         detect_output_mode(),
-        format,
         tracker_,
         quiet ? OutputStyle::QUIET : OutputStyle::FULL);
     view_->start();
